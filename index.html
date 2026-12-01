@@ -7088,46 +7088,6 @@
             <div
                 style="width: 68px; height: 68px; margin: 0 auto 1.25rem auto; position: relative; display: flex; align-items: center; justify-content: center;">
                 <div class="spinner-icon"
-                    style="width: 60px; height: 60px; border-width: 3.5px; border-color: rgba(0,168,132,0.2); border-top-color: var(--primary);">
-                </div>
-                <div id="switching-overlay-avatar"
-                    style="position: absolute; width: 34px; height: 34px; border-radius: 50%; background: linear-gradient(135deg, #00a884, #059669); color: #fff; font-weight: 800; font-size: 1.05rem; display: flex; align-items: center; justify-content: center; box-shadow: 0 2px 8px rgba(0,0,0,0.3);">
-                    I
-                </div>
-            </div>
-            <h3 id="switching-overlay-title"
-                style="margin: 0 0 0.5rem 0; font-size: 1.2rem; color: var(--text-main); font-weight: 700;">
-                Switching Workspace...
-            </h3>
-            <p id="switching-overlay-desc"
-                style="margin: 0 0 1rem 0; font-size: 0.85rem; color: var(--text-muted); line-height: 1.5;">
-                Loading isolated customer records, templates, analytics &amp; credentials...
-            </p>
-            <div
-                style="padding-top: 0.85rem; border-top: 1px solid var(--border); font-size: 0.75rem; color: var(--text-muted); display: flex; align-items: center; justify-content: center; gap: 0.5rem;">
-                <span style="color: #10b981;">● Multi-Tenant Isolated Sandbox</span> • <span>Cloudflare Edge</span>
-            </div>
-        </div>
-    </div>
-
-    <!-- Workspace Payment Receipt / Tax Invoice Modal -->
-    <div id="company-receipt-modal" class="modal-overlay hidden"
-        onclick="if (event.target === this) closeCompanyReceiptModal()"
-        style="z-index: 10000; background: rgba(0, 0, 0, 0.82); backdrop-filter: blur(8px); display: none; align-items: center; justify-content: center; position: fixed; inset: 0; padding: clamp(0.5rem, 2vw, 1.25rem); overflow-y: auto; box-sizing: border-box;">
-        <div class="card"
-            style="max-width: 680px; width: 100%; max-height: calc(100vh - 2rem); max-height: calc(100dvh - 2rem); margin: auto; display: flex; flex-direction: column; padding: 0; border-radius: 18px; background: var(--bg-card); border: 1px solid var(--border); box-shadow: 0 25px 50px rgba(0,0,0,0.5); overflow: hidden; position: relative;">
-            <!-- Modal Header Bar (Pinned to Top) -->
-            <div
-                style="flex-shrink: 0; display: flex; justify-content: space-between; align-items: center; padding: 1rem 1.25rem; background: var(--bg-dark); border-bottom: 1px solid var(--border); position: sticky; top: 0; z-index: 10;">
-                <div style="display: flex; align-items: center; gap: 0.6rem;">
-                    <span style="font-size: 1.25rem;">📜</span>
-                    <h3 style="margin: 0; font-size: 1.15rem; font-weight: 700; color: var(--text-main);">Official
-                        Payment Receipt</h3>
-                </div>
-                <div style="display: flex; align-items: center; gap: 0.65rem;">
-                    <button type="button" class="btn primary sm" onclick="printCompanyReceipt()"
-                        style="display: inline-flex; align-items: center; gap: 6px; padding: 0.35rem 0.75rem; font-size: 0.8rem;">
-                        🖨️ <span>Print / Save PDF</span>
                     </button>
                 </div>
             </div>
@@ -7981,6 +7941,24 @@
                 </button>
             </div>
 
+            <!-- Popup Closed Without Login ("Feature unavailable" on Meta for unreviewed external accounts) -->
+            <div id="fb-oauth-closed-help" style="display:none; padding:0.85rem 0.95rem; border-radius:10px; background:rgba(245,158,11,0.1); border:1px solid rgba(245,158,11,0.35); margin-bottom:0.9rem; font-size:0.78rem; color:var(--text-main); line-height:1.45;">
+                <div style="font-weight:700; color:#f59e0b; margin-bottom:0.35rem;">
+                    ⚠️ Facebook Popup Showed &ldquo;Feature unavailable&rdquo; or Closed Early?
+                </div>
+                <div style="color:var(--text-muted); margin-bottom:0.55rem;">
+                    Meta blocks external Facebook accounts until <b>App Review (Advanced Access)</b> &amp; <b>Business Verification</b> are completed (or the user is added under <b>Meta App &rarr; App Roles &rarr; Testers</b>). While awaiting Meta review, try minimal login or connect your Page manually below:
+                </div>
+                <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
+                    <button type="button" id="btn-fb-try-minimal" class="btn secondary sm" onclick="triggerFacebookOAuth({ basicScopesOnly: true, ignoreConfigId: true }, this)" style="font-size:0.74rem;">
+                        Try Minimal Facebook Login
+                    </button>
+                    <button type="button" class="btn secondary sm" onclick="toggleFbNoPagesHelper(true)" style="font-size:0.74rem;">
+                        Enter Page &amp; Ad Account Below &darr;
+                    </button>
+                </div>
+            </div>
+
             <!-- Facebook OAuth + Create Page Actions -->
             <div style="display:flex; flex-direction:column; gap:0.65rem; align-items:center; margin-bottom:1rem;">
                 <button type="button" id="btn-fb-oauth-login" class="smart-fb-login-btn" style="width:100%; justify-content:center;" onclick="triggerFacebookOAuth({}, this)">
@@ -8008,11 +7986,15 @@
                         style="flex:1; padding:0.4rem 0.6rem; border-radius:6px; background:var(--bg-card); border:1px solid var(--border); color:var(--text-main); font-size:0.72rem; font-family:monospace;" />
                     <button type="button" id="btn-copy-fb-redirect" class="btn secondary sm" onclick="copyFbRedirectUri(this)" style="font-size:0.72rem;">Copy</button>
                 </div>
-                <div style="display:grid; grid-template-columns:1fr 1fr; gap:0.5rem; margin-bottom:0.65rem;">
+                <div style="display:grid; grid-template-columns:1fr 1fr; gap:0.5rem; margin-bottom:0.5rem;">
                     <input type="text" id="fb-setup-app-id" placeholder="Facebook App ID (numeric)"
                         style="padding:0.5rem 0.65rem; border-radius:8px; background:var(--bg-card); border:1px solid var(--border); color:var(--text-main); font-size:0.78rem;" />
-                    <input type="password" id="fb-setup-app-secret" placeholder="App Secret (Optional)"
+                    <input type="password" id="fb-setup-app-secret" placeholder="App Secret (for Business Login)"
                         style="padding:0.5rem 0.65rem; border-radius:8px; background:var(--bg-card); border:1px solid var(--border); color:var(--text-main); font-size:0.78rem;" />
+                </div>
+                <div style="margin-bottom:0.65rem;">
+                    <input type="text" id="fb-setup-config-id" placeholder="FB Login for Business Configuration ID (Optional)"
+                        style="width:100%; padding:0.5rem 0.65rem; border-radius:8px; background:var(--bg-card); border:1px solid var(--border); color:var(--text-main); font-size:0.78rem;" />
                 </div>
                 <button type="button" id="btn-fb-save-app" class="smart-btn-primary-sm" onclick="saveMetaAppConfigAndLogin(this)" style="width:100%;">
                     Save Platform App &amp; Open Facebook Login &rarr;
@@ -8043,7 +8025,9 @@
                     &#128260; Re-request Facebook Page Permissions
                 </button>
                 <div style="display:flex; flex-direction:column; gap:0.45rem;">
-                    <input type="text" id="fb-manual-page-name" placeholder="Facebook Page Name (e.g. R K Traders)"
+                    <input type="text" id="fb-manual-page-name" placeholder="Facebook Page Name (e.g. Kubera Yogam)"
+                        style="width:100%; padding:0.5rem 0.7rem; border-radius:8px; background:var(--bg-card); border:1px solid var(--border); color:var(--text-main); font-size:0.8rem;" />
+                    <input type="text" id="fb-manual-ad-account" placeholder="Meta Ad Account ID (Optional, e.g. act_123456789)"
                         style="width:100%; padding:0.5rem 0.7rem; border-radius:8px; background:var(--bg-card); border:1px solid var(--border); color:var(--text-main); font-size:0.8rem;" />
                     <div style="display:flex; gap:0.45rem;">
                         <input type="text" id="fb-manual-page-url" placeholder="Page URL or ID (Optional)"
@@ -8483,7 +8467,7 @@
     <script src="/controllers/billingController.js?v=2.7"></script>
     <script src="/controllers/automationController.js?v=2.7"></script>
     <script src="/controllers/simulatorController.js?v=2.7"></script>
-    <script src="/controllers/adsController.js?v=3.6"></script>
+    <script src="/controllers/adsController.js?v=3.7"></script>
     <script src="/controllers/supportController.js?v=2.7"></script>
 </body>
 

@@ -1253,6 +1253,8 @@
         if (setupBox) setupBox.style.display = 'none';
         const errBox = document.getElementById('fb-oauth-error-box');
         if (errBox) errBox.style.display = 'none';
+        const closedHelp = document.getElementById('fb-oauth-closed-help');
+        if (closedHelp) closedHelp.style.display = 'none';
         const rereqBtn = document.getElementById('btn-fb-rerequest');
         if (rereqBtn) rereqBtn.style.display = adsAssets?.meta_app_id ? 'block' : 'none';
         const noPagesHint = document.getElementById('fb-no-pages-hint');
@@ -1276,6 +1278,8 @@
             const appIdInput = document.getElementById('fb-setup-app-id');
             if (appIdInput) appIdInput.value = adsAssets.meta_app_id;
         }
+        const cfgIdInput = document.getElementById('fb-setup-config-id');
+        if (cfgIdInput) cfgIdInput.value = adsAssets?.meta_login_config_id || '';
         renderFbLoggedInBanner();
         renderFbPagesRadioList();
         renderModalAdAccounts();
@@ -1322,6 +1326,7 @@
     async function saveMetaAppConfigAndLogin(triggerBtn = null) {
         const appId = (document.getElementById('fb-setup-app-id')?.value || '').trim();
         const appSecret = (document.getElementById('fb-setup-app-secret')?.value || '').trim();
+        const configId = (document.getElementById('fb-setup-config-id')?.value || '').trim();
         if (!/^\d{6,30}$/.test(appId)) {
             toast('Please enter a valid numeric Facebook App ID.', 'warning');
             return;
@@ -1337,7 +1342,8 @@
                 body: JSON.stringify({
                     company_id: getActiveCompanyId(),
                     meta_app_id: appId,
-                    meta_app_secret: appSecret || undefined
+                    meta_app_secret: appSecret || undefined,
+                    meta_login_config_id: configId || undefined
                 })
             });
             const data = await res.json();
@@ -1348,11 +1354,12 @@
             }
             if (!adsAssets) adsAssets = {};
             adsAssets.meta_app_id = data.meta_app_id;
+            adsAssets.meta_login_config_id = data.meta_login_config_id || configId || null;
             adsAssets.has_meta_oauth = true;
             adsAssets.has_app_secret = Boolean(data.has_app_secret);
             adsAssets.fb_oauth_mode = data.fb_oauth_mode || 'token';
             toggleFbAppSetupBox(false);
-            toast('Platform Facebook App ID saved for all companies! Opening Facebook Login...', 'success');
+            toast('Platform Facebook App saved for all companies! Opening Facebook Login...', 'success');
             triggerFacebookOAuth({ preopenedPopup });
         } catch (err) {
             if (preopenedPopup && !preopenedPopup.closed) preopenedPopup.close();
@@ -1366,8 +1373,9 @@
     function triggerFacebookOAuth(opts = {}, triggerBtn = null) {
         const oauthBtn = triggerBtn || (
             opts.reauth ? document.getElementById('btn-fb-switch-account')
+            : (opts.ignoreConfigId ? document.getElementById('btn-fb-try-minimal')
             : (opts.rerequest ? document.getElementById('btn-fb-rerequest')
-            : (opts.basicScopesOnly ? document.getElementById('btn-fb-retry-basic') : document.getElementById('btn-fb-oauth-login')))
+            : (opts.basicScopesOnly ? document.getElementById('btn-fb-retry-basic') : document.getElementById('btn-fb-oauth-login'))))
         );
         const appId = adsAssets?.meta_app_id;
         if (!appId) {
@@ -1385,18 +1393,24 @@
 
         const errBox = document.getElementById('fb-oauth-error-box');
         if (errBox) errBox.style.display = 'none';
+        const closedHelp = document.getElementById('fb-oauth-closed-help');
+        if (closedHelp) closedHelp.style.display = 'none';
 
         setButtonLoading(oauthBtn, true, 'Connecting to Facebook...');
 
         const redirectUri = `${window.location.origin}/fb-callback.html`;
-        const scopes = opts.basicScopesOnly
-            ? 'public_profile,pages_show_list,pages_read_engagement'
-            : 'public_profile,pages_show_list,pages_read_engagement,pages_manage_ads,ads_management,ads_read,business_management,whatsapp_business_management';
-        const responseType = (adsAssets?.fb_oauth_mode === 'code' && adsAssets?.has_app_secret) ? 'code' : 'token';
+        const useConfigId = Boolean(adsAssets?.meta_login_config_id && !opts.basicScopesOnly && !opts.ignoreConfigId);
+        const responseType = (useConfigId || (adsAssets?.fb_oauth_mode === 'code' && adsAssets?.has_app_secret)) ? 'code' : 'token';
 
-        let oauthUrl = `https://www.facebook.com/v20.0/dialog/oauth?client_id=${encodeURIComponent(appId)}&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=${responseType}&scope=${encodeURIComponent(scopes)}`;
-        if (adsAssets?.meta_login_config_id && !opts.basicScopesOnly) {
-            oauthUrl += `&config_id=${encodeURIComponent(adsAssets.meta_login_config_id)}`;
+        let oauthUrl = `https://www.facebook.com/v20.0/dialog/oauth?client_id=${encodeURIComponent(appId)}&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=${responseType}`;
+        if (useConfigId) {
+            // Facebook Login for Business uses config_id permissions instead of raw scopes
+            oauthUrl += `&config_id=${encodeURIComponent(adsAssets.meta_login_config_id)}&override_default_response_type=true`;
+        } else {
+            const scopes = opts.basicScopesOnly
+                ? 'public_profile,pages_show_list'
+                : 'public_profile,pages_show_list,pages_read_engagement,pages_manage_ads,ads_management,ads_read,business_management,whatsapp_business_management';
+            oauthUrl += `&scope=${encodeURIComponent(scopes)}`;
         }
         oauthUrl += opts.reauth ? '&auth_type=reauthenticate' : '&auth_type=rerequest';
 
@@ -1428,6 +1442,7 @@
                     showFbOAuthError(payload.error_description || payload.error);
                     return;
                 }
+                if (closedHelp) closedHelp.style.display = 'none';
                 if (payload.code) {
                     await exchangeFbOAuthCode(payload.code, payload.redirect_uri || redirectUri);
                 } else if (payload.access_token) {
@@ -1456,6 +1471,8 @@
                         await processPayload(JSON.parse(raw));
                     } else {
                         setButtonLoading(oauthBtn, false);
+                        if (closedHelp) closedHelp.style.display = 'block';
+                        toggleFbNoPagesHelper(true);
                     }
                     return;
                 }
@@ -1547,8 +1564,10 @@
     function connectManualPageAfterLogin() {
         const nameInput = document.getElementById('fb-manual-page-name');
         const urlInput = document.getElementById('fb-manual-page-url');
+        const adAccInput = document.getElementById('fb-manual-ad-account');
         const pageName = (nameInput?.value || '').trim();
         const rawUrl = (urlInput?.value || '').trim();
+        const rawAdAcc = (adAccInput?.value || '').trim();
 
         if (!pageName || pageName.length < 2) {
             toast('Please enter your Facebook Page Name.', 'warning');
@@ -1578,6 +1597,19 @@
             extractedId = `fb_page_${slug}`;
         }
 
+        if (rawAdAcc) {
+            const cleanDigitsOrId = rawAdAcc.replace(/^act_/i, '').replace(/[^a-zA-Z0-9_-]/g, '');
+            if (cleanDigitsOrId) {
+                const normalizedAct = `act_${cleanDigitsOrId}`;
+                currentAdForm.ad_account_id = normalizedAct;
+                discoveredAdAccounts = [
+                    { id: normalizedAct, name: `${pageName} Ad Account`, currency: 'INR', has_funding: false },
+                    ...(discoveredAdAccounts || []).filter(a => a.id !== normalizedAct)
+                ];
+                renderModalAdAccounts();
+            }
+        }
+
         const newPage = {
             id: extractedId,
             name: pageName,
@@ -1592,8 +1624,11 @@
         selectedFbPage = newPage;
         renderFbPagesRadioList();
         toggleFbNoPagesHelper(false);
+        const closedHelp = document.getElementById('fb-oauth-closed-help');
+        if (closedHelp) closedHelp.style.display = 'none';
         if (nameInput) nameInput.value = '';
         if (urlInput) urlInput.value = '';
+        if (adAccInput) adAccInput.value = '';
         toast(`Selected "${pageName}". Click "Save & Connect Page" or "Next: Link WhatsApp".`, 'success');
     }
     window.connectManualPageAfterLogin = connectManualPageAfterLogin;

@@ -198,9 +198,10 @@ async function discoverMetaGraphAssets(token) {
                     name: acc.name || `Ad Account (${acc.id})`,
                     currency: acc.currency || 'INR',
                     account_status: acc.account_status,
+                    is_active: isActive,
                     has_funding: hasFunding,
                     funding_display: acc.funding_source_details?.display_string || (hasFunding ? 'Payment Method Linked' : null),
-                    has_payment_method: hasFunding || isActive,
+                    has_payment_method: hasFunding,
                     balance: acc.balance ? (Number(acc.balance) / 100) : 0,
                     amount_spent: acc.amount_spent ? (Number(acc.amount_spent) / 100) : 0
                 };
@@ -478,7 +479,7 @@ module.exports = async (req, res) => {
 
             const resolvedAdAccId = normalizeAdAccountId((company && company.meta_ad_account_id) || (adAccounts[0] ? adAccounts[0].id : null));
             const selectedAdAccObj = adAccounts.find(a => normalizeAdAccountId(a.id) === resolvedAdAccId) || adAccounts[0] || null;
-            const adAccHasPayment = Boolean(selectedAdAccObj ? (selectedAdAccObj.has_funding || selectedAdAccObj.has_payment_method) : hasPaymentMethod);
+            const adAccHasPayment = Boolean(selectedAdAccObj ? selectedAdAccObj.has_funding : hasPaymentMethod);
             const metaBillingUrl = buildMetaBillingUrl(resolvedAdAccId);
 
             return res.status(200).json({
@@ -488,6 +489,7 @@ module.exports = async (req, res) => {
                 waba_business_name: wabaBusinessName || (primaryWaba ? primaryWaba.verified_name : null),
                 auto_linked_from_waba: false,
                 meta_app_id: metaAppId,
+                meta_login_config_id: metaLoginConfigId || env.META_LOGIN_CONFIG_ID || null,
                 meta_login_config_id: metaLoginConfigId || env.META_LOGIN_CONFIG_ID || null,
                 has_meta_oauth: Boolean(metaAppId),
                 has_app_secret: Boolean(metaAppSecret),
@@ -534,13 +536,15 @@ module.exports = async (req, res) => {
         try {
             const cleanAppId = String(body.meta_app_id || '').trim();
             const cleanSecret = String(body.meta_app_secret || '').trim();
+            const cleanConfigId = String(body.meta_login_config_id || '').trim();
             if (!/^\d{6,30}$/.test(cleanAppId)) {
                 return res.status(400).json({ error: 'Please enter a valid numeric Meta / Facebook App ID.' });
             }
 
             const cfgPayload = {
                 meta_app_id: cleanAppId,
-                ...(cleanSecret ? { meta_app_secret: cleanSecret } : {})
+                ...(cleanSecret ? { meta_app_secret: cleanSecret } : {}),
+                ...(cleanConfigId ? { meta_login_config_id: cleanConfigId } : {})
             };
 
             await sql`
@@ -560,6 +564,7 @@ module.exports = async (req, res) => {
             return res.status(200).json({
                 success: true,
                 meta_app_id: cleanAppId,
+                meta_login_config_id: cleanConfigId || metaLoginConfigId || null,
                 has_app_secret: Boolean(cleanSecret || metaAppSecret),
                 fb_oauth_mode: (cleanSecret || metaAppSecret) ? 'code' : 'token'
             });
