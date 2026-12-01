@@ -219,8 +219,8 @@
         currentAdForm.page_id = integ.page_id || '';
         currentAdForm.page_name = integ.page_name || '';
         currentAdForm.instagram_actor_id = integ.instagram_actor_id || '';
-        currentAdForm.whatsapp_phone_number = integ.whatsapp_phone || (assets.waba_numbers?.[0]?.display_phone_number) || '';
-        currentAdForm.whatsapp_phone_number_id = integ.whatsapp_phone_number_id || (assets.waba_numbers?.[0]?.phone_number_id) || '';
+        currentAdForm.whatsapp_phone_number = integ.whatsapp_phone || '';
+        currentAdForm.whatsapp_phone_number_id = integ.whatsapp_phone ? (integ.whatsapp_phone_number_id || '') : '';
         discoveredPages = (assets.pages || []).filter(p => p && p.id && p.id !== 'page_default' && !String(p.id).startsWith('waba_auto_'));
     }
 
@@ -262,17 +262,18 @@
         const integ = assets.integration || {};
         const isConnected = Boolean(integ.is_connected && integ.page_id && !String(integ.page_id).startsWith('waba_auto_') && integ.page_id !== 'page_default');
         const wabaList = getAvailableWabaNumbers();
-        const activeWaPhone = integ.whatsapp_phone || wabaList[0]?.display_phone_number || '';
+        const linkedWaPhone = integ.whatsapp_phone || '';
+        const suggestedWaPhone = integ.suggested_waba_phone || wabaList[0]?.display_phone_number || '';
 
         // 1. Topbar badge
         const badge = document.getElementById('smart-ads-connection-badge');
         if (badge) {
             if (isConnected) {
                 badge.classList.remove('pending');
-                badge.textContent = `✅ Page: ${integ.page_name || 'Connected'}${activeWaPhone ? ` • ${activeWaPhone}` : ''}`;
-            } else if (assets.waba_active && activeWaPhone) {
+                badge.textContent = `✅ Page: ${integ.page_name || 'Connected'} • ${linkedWaPhone || 'WhatsApp Not Linked'}`;
+            } else if (assets.waba_active && suggestedWaPhone) {
                 badge.classList.add('pending');
-                badge.textContent = `⚡ WABA Ready (${activeWaPhone}) • Link Facebook Page`;
+                badge.textContent = `⚡ WABA Ready (${suggestedWaPhone}) • Link Facebook Page`;
             } else {
                 badge.classList.add('pending');
                 badge.textContent = '⚡ Connect Facebook Page';
@@ -286,10 +287,12 @@
                 dashBanner.innerHTML = `
                     <div style="display:flex; align-items:center; justify-content:space-between; gap:0.75rem; flex-wrap:wrap; padding:0.75rem 1rem; border-radius:10px; background:rgba(16,185,129,0.08); border:1px solid rgba(16,185,129,0.28); font-size:0.82rem;">
                         <div>
-                            <strong style="color:#10b981;">✅ Facebook Page Linked:</strong>
-                            <span>${escapeHTML(integ.page_name || '')} ${activeWaPhone ? `&bull; WhatsApp: <b>${escapeHTML(activeWaPhone)}</b>` : ''}</span>
+                            <strong style="color:#10b981;">✅ Facebook Page Connected:</strong>
+                            <span>${escapeHTML(integ.page_name || '')} ${linkedWaPhone
+                                ? `&bull; WhatsApp: <b>${escapeHTML(linkedWaPhone)}</b>`
+                                : `&bull; <a href="javascript:void(0)" onclick="openWaLinkModal()" style="color:#f59e0b; font-weight:700; text-decoration:underline;">Connect WhatsApp Number &rarr;</a>`}</span>
                         </div>
-                        <a href="javascript:void(0)" onclick="switchAdTab('integrations')" class="smart-action-link">Switch Page / WABA &rarr;</a>
+                        <a href="javascript:void(0)" onclick="switchAdTab('integrations')" class="smart-action-link">Manage Page / WhatsApp &rarr;</a>
                     </div>
                 `;
             } else {
@@ -297,7 +300,7 @@
                     <div style="display:flex; align-items:center; justify-content:space-between; gap:0.75rem; flex-wrap:wrap; padding:0.8rem 1rem; border-radius:10px; background:rgba(245,158,11,0.1); border:1px solid rgba(245,158,11,0.3); font-size:0.82rem;">
                         <div>
                             <strong style="color:#f59e0b;">⚡ Connect Your Facebook Page:</strong>
-                            <span>${assets.waba_active && activeWaPhone ? `Configured WABA <b>${escapeHTML(activeWaPhone)}</b> is ready — link your Facebook Page to launch ads.` : 'Link your Facebook Page & Business WhatsApp number to start running Smart Ads.'}</span>
+                            <span>${assets.waba_active && suggestedWaPhone ? `Configured WABA <b>${escapeHTML(suggestedWaPhone)}</b> is ready — connect your Facebook Page first to run ads.` : 'Connect your Facebook Page to start running Smart Ads (you can link WhatsApp right away or later).'}</span>
                         </div>
                         <button type="button" class="smart-btn-primary-sm" onclick="switchAdTab('integrations'); startFacebookIntegrationFlow();">
                             Link Facebook Page
@@ -314,8 +317,9 @@
 
         if (wabaBanner) {
             if (assets.waba_active || wabaList.length > 0) {
+                const selectedOrSuggested = linkedWaPhone || suggestedWaPhone;
                 const optionsHtml = wabaList.map(w => `
-                    <option value="${escapeHTML(w.display_phone_number)}" ${w.display_phone_number === activeWaPhone ? 'selected' : ''}>
+                    <option value="${escapeHTML(w.display_phone_number)}" ${w.display_phone_number === selectedOrSuggested ? 'selected' : ''}>
                         ${escapeHTML(w.display_phone_number)} (${escapeHTML(w.verified_name || 'Configured WABA')})
                     </option>
                 `).join('');
@@ -323,7 +327,7 @@
                     <div style="display:flex; align-items:center; justify-content:space-between; gap:0.75rem; flex-wrap:wrap; padding:0.85rem 1rem; border-radius:10px; background:rgba(16,185,129,0.1); border:1px solid rgba(16,185,129,0.3); font-size:0.84rem; color:var(--text-main);">
                         <div>
                             <strong style="color:#10b981;">✅ Configured WABA Ready:</strong>
-                            <span>Active Business WhatsApp <b>${escapeHTML(activeWaPhone || 'Verified')}</b>${wabaList.length > 1 ? ' — switch numbers anytime:' : ''}</span>
+                            <span>Available Business WhatsApp <b>${escapeHTML(selectedOrSuggested || 'Verified')}</b>${wabaList.length > 1 ? ' — switch numbers anytime:' : ''}</span>
                         </div>
                         ${wabaList.length > 1 ? `
                             <select onchange="switchActiveWabaNumber(this.value)" style="padding:0.4rem 0.7rem; border-radius:8px; background:var(--bg-card); border:1px solid var(--border); color:var(--text-main); font-size:0.8rem; font-weight:600;">
@@ -331,7 +335,7 @@
                             </select>
                         ` : `
                             <button type="button" class="btn secondary sm" onclick="openWaLinkModal()" style="font-size:0.76rem;">
-                                Switch / Custom Number
+                                ${isConnected ? (linkedWaPhone ? 'Switch / Custom Number' : 'Link to Page') : 'Configure WhatsApp'}
                             </button>
                         `}
                     </div>
@@ -341,31 +345,42 @@
             }
         }
 
-        // Always show Screenshot 2 ("Link your facebook page") when no Facebook Page is connected or after Remove!
+        // Show Connected Page Card whenever a Facebook Page is saved — EVEN IF WhatsApp is not linked yet!
         if (connectCard && connectedCard) {
             if (isConnected) {
                 connectCard.style.display = 'none';
                 connectedCard.style.display = 'block';
                 setText('int-fb-page-name', integ.page_name || 'Connected Facebook Page');
-                setText('int-fb-source-badge', integ.fb_user_name ? `Connected via ${integ.fb_user_name}` : 'Successful');
+                setText('int-fb-source-badge', integ.fb_user_name ? `Successful • via ${integ.fb_user_name}` : 'Successful');
                 const avatar = document.getElementById('int-fb-avatar');
                 if (avatar && integ.page_name) avatar.textContent = integ.page_name.trim().charAt(0).toUpperCase();
 
-                setText('int-wa-phone-display', activeWaPhone || 'Not linked yet');
+                const waDisplayEl = document.getElementById('int-wa-phone-display');
+                if (waDisplayEl) {
+                    waDisplayEl.textContent = linkedWaPhone || 'Not linked yet (you can connect anytime)';
+                    waDisplayEl.style.color = linkedWaPhone ? 'var(--text-main)' : '#f59e0b';
+                }
+                const waConnectBtn = document.getElementById('int-wa-connect-btn');
+                if (waConnectBtn) {
+                    waConnectBtn.textContent = linkedWaPhone ? 'Switch / Edit WhatsApp' : 'Connect WhatsApp';
+                }
                 const wabaPill = document.getElementById('int-wa-waba-pill');
-                if (wabaPill) wabaPill.style.display = assets.waba_active ? 'inline-block' : 'none';
+                if (wabaPill) {
+                    wabaPill.style.display = (linkedWaPhone && assets.waba_active) ? 'inline-block' : 'none';
+                }
 
                 const switcherWrap = document.getElementById('int-wa-switcher-wrap');
                 const switcherSel = document.getElementById('int-wa-waba-select');
                 if (switcherWrap && switcherSel) {
                     if (wabaList.length > 0) {
                         switcherWrap.style.display = 'block';
-                        switcherSel.innerHTML = wabaList.map(w => `
-                            <option value="${escapeHTML(w.display_phone_number)}" ${w.display_phone_number === activeWaPhone ? 'selected' : ''}>
+                        const placeholderOpt = !linkedWaPhone ? '<option value="">-- Quick-link a configured WABA number --</option>' : '';
+                        switcherSel.innerHTML = placeholderOpt + wabaList.map(w => `
+                            <option value="${escapeHTML(w.display_phone_number)}" ${w.display_phone_number === linkedWaPhone ? 'selected' : ''}>
                                 ${escapeHTML(w.display_phone_number)} &bull; ${escapeHTML(w.verified_name || 'Configured WABA')}
                             </option>
-                        `).join('') + (activeWaPhone && !wabaList.some(w => w.display_phone_number === activeWaPhone)
-                            ? `<option value="${escapeHTML(activeWaPhone)}" selected>${escapeHTML(activeWaPhone)} (Custom)</option>`
+                        `).join('') + (linkedWaPhone && !wabaList.some(w => w.display_phone_number === linkedWaPhone)
+                            ? `<option value="${escapeHTML(linkedWaPhone)}" selected>${escapeHTML(linkedWaPhone)} (Custom)</option>`
                             : '');
                     } else {
                         switcherWrap.style.display = 'none';
@@ -395,20 +410,24 @@
         if (!strip) return;
         const integ = adsAssets?.integration || {};
         const wabaList = getAvailableWabaNumbers();
-        const activeWaPhone = currentAdForm.whatsapp_phone_number || integ.whatsapp_phone || wabaList[0]?.display_phone_number || '';
+        const linkedWaPhone = currentAdForm.whatsapp_phone_number || integ.whatsapp_phone || '';
+        const suggestedWaPhone = integ.suggested_waba_phone || wabaList[0]?.display_phone_number || '';
         const isPageConnected = Boolean(integ.is_connected && integ.page_id && !String(integ.page_id).startsWith('waba_auto_') && integ.page_id !== 'page_default');
 
         const wabaSelectorHtml = wabaList.length > 1
             ? `<select onchange="switchActiveWabaNumber(this.value)" style="padding:0.25rem 0.5rem; border-radius:6px; background:var(--bg-card); border:1px solid var(--border); color:var(--text-main); font-size:0.78rem; font-weight:700;">
-                ${wabaList.map(w => `<option value="${escapeHTML(w.display_phone_number)}" ${w.display_phone_number === activeWaPhone ? 'selected' : ''}>${escapeHTML(w.display_phone_number)}</option>`).join('')}
+                ${!linkedWaPhone ? '<option value="">-- Link WABA --</option>' : ''}
+                ${wabaList.map(w => `<option value="${escapeHTML(w.display_phone_number)}" ${w.display_phone_number === linkedWaPhone ? 'selected' : ''}>${escapeHTML(w.display_phone_number)}</option>`).join('')}
                </select>`
-            : `<b>${escapeHTML(activeWaPhone || 'Not set')}</b>`;
+            : (linkedWaPhone
+                ? `<b>${escapeHTML(linkedWaPhone)}</b>`
+                : `<span style="color:#f59e0b; font-weight:700;">Not linked yet</span>`);
 
         if (isPageConnected) {
             strip.innerHTML = `
                 <div style="display:flex; align-items:center; gap:0.85rem; flex-wrap:wrap;">
                     <span>📘 Page: <b>${escapeHTML(integ.page_name)}</b> <a href="javascript:void(0)" onclick="startFacebookIntegrationFlow(true)" class="smart-action-link" style="font-size:0.74rem;">(Switch)</a></span>
-                    <span>💬 WhatsApp: ${wabaSelectorHtml} <a href="javascript:void(0)" onclick="openWaLinkModal()" class="smart-action-link" style="font-size:0.74rem;">(Edit)</a></span>
+                    <span>💬 WhatsApp: ${wabaSelectorHtml} <a href="javascript:void(0)" onclick="openWaLinkModal()" class="smart-action-link" style="font-size:0.74rem;">(${linkedWaPhone ? 'Edit' : 'Connect WhatsApp'})</a></span>
                 </div>
                 <a href="javascript:void(0)" onclick="switchAdTab('integrations')" class="smart-action-link">Manage Integrations</a>
             `;
@@ -416,7 +435,7 @@
             strip.innerHTML = `
                 <div style="display:flex; align-items:center; gap:0.75rem; flex-wrap:wrap;">
                     <span style="color:#f59e0b; font-weight:600;">⚠️ No Facebook Page linked yet.</span>
-                    ${activeWaPhone ? `<span>💬 WABA Ready: ${wabaSelectorHtml}</span>` : ''}
+                    ${suggestedWaPhone ? `<span>💬 WABA Ready: <b>${escapeHTML(suggestedWaPhone)}</b></span>` : ''}
                 </div>
                 <button type="button" class="smart-btn-primary-sm" onclick="startFacebookIntegrationFlow()">
                     Link Facebook Page
@@ -980,6 +999,17 @@
         if (setupBox) setupBox.style.display = 'none';
         const errBox = document.getElementById('fb-oauth-error-box');
         if (errBox) errBox.style.display = 'none';
+        const noPagesHelper = document.getElementById('fb-no-pages-helper');
+        if (noPagesHelper) {
+            const pagesList = (discoveredPages && discoveredPages.length > 0 ? discoveredPages : (adsAssets?.pages || []))
+                .filter(p => p && p.id && p.id !== 'page_default' && !String(p.id).startsWith('waba_auto_'));
+            noPagesHelper.style.display = (selectedFbUser && pagesList.length === 0) ? 'block' : 'none';
+        }
+        const manualDetails = document.getElementById('fb-manual-token-details');
+        if (manualDetails) {
+            const isSuper = typeof window.isSuperAdmin === 'function' && window.isSuperAdmin();
+            manualDetails.style.display = isSuper ? 'block' : 'none';
+        }
         if (adsAssets?.meta_app_id) {
             const appIdInput = document.getElementById('fb-setup-app-id');
             if (appIdInput) appIdInput.value = adsAssets.meta_app_id;
@@ -1060,8 +1090,14 @@
         const appId = adsAssets?.meta_app_id;
         if (!appId) {
             if (opts.preopenedPopup && !opts.preopenedPopup.closed) opts.preopenedPopup.close();
-            toggleFbAppSetupBox(true);
-            toast('Enter your Facebook App ID below once to enable direct Facebook Login.', 'info');
+            const isSuper = typeof window.isSuperAdmin === 'function' && window.isSuperAdmin();
+            if (isSuper) {
+                toggleFbAppSetupBox(true);
+                toast('Enter your Facebook App ID below once to enable direct Facebook Login.', 'info');
+            } else {
+                toggleFbNoPagesHelper(true);
+                toast('Enter your Facebook Page details below to connect your Page.', 'info');
+            }
             return;
         }
 
@@ -1075,9 +1111,10 @@
         const responseType = (adsAssets?.fb_oauth_mode === 'code' && adsAssets?.has_app_secret) ? 'code' : 'token';
 
         let oauthUrl = `https://www.facebook.com/v20.0/dialog/oauth?client_id=${encodeURIComponent(appId)}&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=${responseType}&scope=${encodeURIComponent(scopes)}`;
-        if (opts.reauth) {
-            oauthUrl += '&auth_type=reauthenticate';
+        if (adsAssets?.meta_login_config_id && !opts.basicScopesOnly) {
+            oauthUrl += `&config_id=${encodeURIComponent(adsAssets.meta_login_config_id)}`;
         }
+        oauthUrl += opts.reauth ? '&auth_type=reauthenticate' : '&auth_type=rerequest';
 
         let popup = opts.preopenedPopup;
         if (popup && !popup.closed) {
@@ -1207,15 +1244,79 @@
         }
     }
 
+    function toggleFbNoPagesHelper(forceShow = null) {
+        const helper = document.getElementById('fb-no-pages-helper');
+        if (!helper) return;
+        const show = forceShow !== null ? Boolean(forceShow) : (helper.style.display === 'none');
+        helper.style.display = show ? 'block' : 'none';
+    }
+    window.toggleFbNoPagesHelper = toggleFbNoPagesHelper;
+
+    function connectManualPageAfterLogin() {
+        const nameInput = document.getElementById('fb-manual-page-name');
+        const urlInput = document.getElementById('fb-manual-page-url');
+        const pageName = (nameInput?.value || '').trim();
+        const rawUrl = (urlInput?.value || '').trim();
+
+        if (!pageName || pageName.length < 2) {
+            toast('Please enter your Facebook Page Name.', 'warning');
+            if (nameInput) nameInput.focus();
+            return;
+        }
+
+        let extractedId = '';
+        if (rawUrl) {
+            if (/^\d{5,30}$/.test(rawUrl)) {
+                extractedId = rawUrl;
+            } else {
+                const profileIdMatch = rawUrl.match(/[?&]id=(\d{5,30})/);
+                if (profileIdMatch) {
+                    extractedId = profileIdMatch[1];
+                } else {
+                    const cleanPath = rawUrl.replace(/^https?:\/\/(www\.|m\.|mbasic\.)?facebook\.com\//i, '').split(/[?#]/)[0].replace(/^\/+|\/+$/g, '');
+                    const firstSeg = cleanPath.split('/').filter(Boolean)[0] || '';
+                    if (firstSeg && firstSeg !== 'pages') {
+                        extractedId = 'fb_' + firstSeg.toLowerCase().replace(/[^a-z0-9_.-]/g, '_').slice(0, 60);
+                    }
+                }
+            }
+        }
+        if (!extractedId) {
+            const slug = pageName.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 48) || String(Date.now());
+            extractedId = `fb_page_${slug}`;
+        }
+
+        const newPage = {
+            id: extractedId,
+            name: pageName,
+            category: 'Facebook Page',
+            page_url: rawUrl || null,
+            picture_url: null,
+            instagram_actor_id: null,
+            instagram_username: null
+        };
+
+        discoveredPages = [newPage, ...(discoveredPages || []).filter(p => String(p.id) !== String(newPage.id))];
+        selectedFbPage = newPage;
+        renderFbPagesRadioList();
+        toggleFbNoPagesHelper(false);
+        if (nameInput) nameInput.value = '';
+        if (urlInput) urlInput.value = '';
+        toast(`Selected "${pageName}". Click "Save & Connect Page" or "Next: Link WhatsApp".`, 'success');
+    }
+    window.connectManualPageAfterLogin = connectManualPageAfterLogin;
+
     function applyDiscoveredFacebookAccount(data) {
         selectedFbUserToken = data.access_token || selectedFbUserToken;
         selectedFbUser = data.fb_user || null;
         if (Array.isArray(data.pages) && data.pages.length > 0) {
             discoveredPages = data.pages;
             selectedFbPage = data.pages[0];
+            toggleFbNoPagesHelper(false);
         } else {
             discoveredPages = [];
-            toast('Logged in, but no Facebook Pages were found on this account (or Pages permission was skipped).', 'warning');
+            toggleFbNoPagesHelper(true);
+            toast(`Logged in${selectedFbUser?.name ? ` as ${selectedFbUser.name}` : ''}! Grant Pages permission or enter your Page details below.`, 'info');
         }
         if (Array.isArray(data.ad_accounts) && data.ad_accounts.length > 0) {
             discoveredAdAccounts = data.ad_accounts;
@@ -1318,15 +1419,87 @@
     }
     window.selectFbPageFromModal = selectFbPageFromModal;
 
-    function confirmSelectedFbPage() {
+    async function persistSelectedFacebookPage(page, options = {}) {
+        const res = await apiFetch('/api/ads?action=save-integration', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                company_id: getActiveCompanyId(),
+                page_id: page.id,
+                page_name: page.name,
+                page_access_token: page.access_token || null,
+                user_access_token: selectedFbUserToken || null,
+                fb_user_name: selectedFbUser?.name || null,
+                instagram_actor_id: page.instagram_actor_id || null,
+                instagram_username: page.instagram_username || null,
+                ad_account_id: currentAdForm.ad_account_id || adsAssets?.ad_accounts?.[0]?.id || null,
+                ...(options.whatsapp_phone ? { whatsapp_phone: options.whatsapp_phone } : {}),
+                ...(options.clear_whatsapp ? { clear_whatsapp: true } : {})
+            })
+        });
+        return res.json();
+    }
+
+    async function saveSelectedFbPageOnly() {
         if (!selectedFbPage || !selectedFbPage.id) {
-            toast('Please click "Continue with Facebook" and select a Facebook Page first.', 'warning');
+            toast('Please click "Continue with Facebook" and select (or enter) a Facebook Page first.', 'warning');
             return;
         }
-        closeSmartModal('fb-connect-modal');
-        openWaLinkModal();
+        const btn = document.getElementById('fb-save-page-only-btn');
+        if (btn) {
+            btn.disabled = true;
+            btn.textContent = 'Connecting...';
+        }
+        try {
+            const data = await persistSelectedFacebookPage(selectedFbPage, {
+                clear_whatsapp: !adsAssets?.integration?.whatsapp_phone
+            });
+            if (data.success) {
+                closeSmartModal('fb-connect-modal');
+                await loadAds();
+                toast('Facebook Page connected! You can connect a WhatsApp number to this page anytime.', 'success');
+            } else {
+                toast(data.error || 'Failed to save Facebook Page', 'error');
+            }
+        } catch (err) {
+            toast('Error connecting Facebook Page: ' + err.message, 'error');
+        } finally {
+            if (btn) {
+                btn.disabled = false;
+                btn.textContent = 'Save & Connect Page';
+            }
+        }
+    }
+    window.saveSelectedFbPageOnly = saveSelectedFbPageOnly;
+
+    async function confirmSelectedFbPage() {
+        if (!selectedFbPage || !selectedFbPage.id) {
+            toast('Please click "Continue with Facebook" and select (or enter) a Facebook Page first.', 'warning');
+            return;
+        }
+        try {
+            const data = await persistSelectedFacebookPage(selectedFbPage, {
+                clear_whatsapp: !adsAssets?.integration?.whatsapp_phone
+            });
+            if (!data.success) {
+                toast(data.error || 'Failed to save Facebook Page', 'error');
+                return;
+            }
+            closeSmartModal('fb-connect-modal');
+            await loadAds();
+            openWaLinkModal();
+        } catch (err) {
+            toast('Error saving Facebook Page: ' + err.message, 'error');
+        }
     }
     window.confirmSelectedFbPage = confirmSelectedFbPage;
+
+    function skipWhatsAppLinkForNow() {
+        closeSmartModal('wa-link-modal');
+        toast('Facebook Page connected! Click "Connect WhatsApp" anytime to link a number later.', 'info');
+        loadAds();
+    }
+    window.skipWhatsAppLinkForNow = skipWhatsAppLinkForNow;
 
     function pickWaModalWabaNumber(phone) {
         const phoneInput = document.getElementById('wa-modal-phone-input');
@@ -1343,7 +1516,7 @@
 
         const wabaList = getAvailableWabaNumbers();
         const phoneInput = document.getElementById('wa-modal-phone-input');
-        const autoNum = adsAssets?.integration?.whatsapp_phone || wabaList[0]?.display_phone_number || '';
+        const autoNum = adsAssets?.integration?.whatsapp_phone || adsAssets?.integration?.suggested_waba_phone || wabaList[0]?.display_phone_number || '';
         if (phoneInput) phoneInput.value = autoNum;
 
         const pillsEl = document.getElementById('wa-modal-waba-pills');
@@ -1391,23 +1564,7 @@
             instagram_username: adsAssets?.integration?.instagram_username || null
         };
         try {
-            const res = await apiFetch('/api/ads?action=save-integration', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    company_id: getActiveCompanyId(),
-                    page_id: page.id,
-                    page_name: page.name,
-                    page_access_token: page.access_token || null,
-                    user_access_token: selectedFbUserToken || null,
-                    fb_user_name: selectedFbUser?.name || null,
-                    instagram_actor_id: page.instagram_actor_id || null,
-                    instagram_username: page.instagram_username || null,
-                    ad_account_id: currentAdForm.ad_account_id || adsAssets?.ad_accounts?.[0]?.id || null,
-                    whatsapp_phone: phoneVal
-                })
-            });
-            const data = await res.json();
+            const data = await persistSelectedFacebookPage(page, { whatsapp_phone: phoneVal });
             if (data.success) {
                 closeSmartModal('wa-link-modal');
                 setText('ad-thankyou-message', 'Your Facebook Page & Business WhatsApp number have been linked successfully.');

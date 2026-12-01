@@ -433,11 +433,11 @@ module.exports = async (req, res) => {
                 : null;
 
             const primaryWaba = wabaNumbers[0] || null;
-            const linkedWhatsappPhone = (company && company.meta_linked_whatsapp_phone) ||
-                (primaryWaba ? primaryWaba.display_phone_number : null) ||
+            const linkedWhatsappPhone = (company && company.meta_linked_whatsapp_phone) || null;
+            const suggestedWabaPhone = (primaryWaba ? primaryWaba.display_phone_number : null) ||
                 (company && company.phone ? formatDisplayPhone(company.phone) : null);
 
-            const matchedWaba = wabaNumbers.find(w => formatIndiaPhone(w.display_phone_number) === formatIndiaPhone(linkedWhatsappPhone)) || primaryWaba;
+            const matchedWaba = wabaNumbers.find(w => formatIndiaPhone(w.display_phone_number) === formatIndiaPhone(linkedWhatsappPhone || suggestedWabaPhone)) || primaryWaba;
             const isConnected = Boolean(hasSavedPage);
 
             return res.status(200).json({
@@ -447,6 +447,7 @@ module.exports = async (req, res) => {
                 waba_business_name: wabaBusinessName || (primaryWaba ? primaryWaba.verified_name : null),
                 auto_linked_from_waba: false,
                 meta_app_id: metaAppId,
+                meta_login_config_id: env.META_LOGIN_CONFIG_ID || null,
                 has_meta_oauth: Boolean(metaAppId),
                 has_app_secret: Boolean(metaAppSecret),
                 fb_oauth_mode: metaAppSecret ? 'code' : 'token',
@@ -465,6 +466,7 @@ module.exports = async (req, res) => {
                     ad_account_id: (company && company.meta_ad_account_id) || (adAccounts[0] ? adAccounts[0].id : null),
                     ad_account_name: adAccounts[0] ? adAccounts[0].name : null,
                     whatsapp_phone: linkedWhatsappPhone,
+                    suggested_waba_phone: suggestedWabaPhone,
                     whatsapp_phone_number_id: matchedWaba ? matchedWaba.phone_number_id : (wabaPhoneId || null),
                     connected_at: company?.meta_fb_connected_at || null
                 },
@@ -613,10 +615,13 @@ module.exports = async (req, res) => {
                 ad_account_id,
                 instagram_actor_id,
                 instagram_username,
-                whatsapp_phone
+                whatsapp_phone,
+                clear_whatsapp
             } = body;
 
-            const formattedWaPhone = whatsapp_phone ? formatDisplayPhone(whatsapp_phone) : (company?.meta_linked_whatsapp_phone || null);
+            const formattedWaPhone = clear_whatsapp
+                ? null
+                : (whatsapp_phone ? formatDisplayPhone(whatsapp_phone) : (company?.meta_linked_whatsapp_phone || null));
             const resolvedPageId = page_id || company?.meta_page_id || 'page_default';
             const resolvedPageName = page_name || company?.meta_page_name || (company ? `${company.name} Facebook Page` : 'Business Page');
 
@@ -630,7 +635,7 @@ module.exports = async (req, res) => {
                     meta_ad_account_id = COALESCE(${ad_account_id || null}, meta_ad_account_id),
                     meta_instagram_actor_id = COALESCE(${instagram_actor_id || null}, meta_instagram_actor_id),
                     meta_instagram_username = COALESCE(${instagram_username || null}, meta_instagram_username),
-                    meta_linked_whatsapp_phone = COALESCE(${formattedWaPhone}, meta_linked_whatsapp_phone),
+                    meta_linked_whatsapp_phone = ${formattedWaPhone},
                     meta_fb_connected = TRUE,
                     meta_fb_connected_at = NOW()
                 WHERE id = ${companyId}

@@ -1262,8 +1262,8 @@
                                     </select>
                                 </div>
                             </div>
-                            <button type="button" class="smart-btn-primary-sm" onclick="openWaLinkModal()">
-                                Switch / Edit WhatsApp
+                            <button type="button" id="int-wa-connect-btn" class="smart-btn-primary-sm" onclick="openWaLinkModal()">
+                                Connect WhatsApp
                             </button>
                         </div>
 
@@ -7986,6 +7986,36 @@
                 <!-- Populated dynamically -->
             </div>
 
+            <div style="text-align:right; margin-top:0.35rem;">
+                <a href="javascript:void(0)" onclick="toggleFbNoPagesHelper()" style="font-size:0.74rem; color:var(--text-muted); text-decoration:underline;">
+                    Don&#39;t see your Page? Add manually
+                </a>
+            </div>
+
+            <!-- Helper shown when Facebook Login succeeds without Pages permission or user enters Page manually -->
+            <div id="fb-no-pages-helper" style="display:none; margin-top:0.65rem; padding:0.85rem 0.95rem; border-radius:10px; background:var(--bg-surface); border:1px solid var(--border); font-size:0.78rem;">
+                <div style="font-weight:700; color:var(--text-main); margin-bottom:0.3rem;">
+                    Connect Your Facebook Page
+                </div>
+                <div style="color:var(--text-muted); margin-bottom:0.55rem; line-height:1.4;">
+                    If Facebook didn&#39;t list your Pages automatically, grant Pages permission or enter your Page details below:
+                </div>
+                <button type="button" class="btn secondary sm" onclick="triggerFacebookOAuth({ basicScopesOnly: true, rerequest: true })" style="width:100%; margin-bottom:0.65rem; font-size:0.75rem;">
+                    &#128260; Re-request Facebook Page Permissions
+                </button>
+                <div style="display:flex; flex-direction:column; gap:0.45rem;">
+                    <input type="text" id="fb-manual-page-name" placeholder="Facebook Page Name (e.g. R K Traders)"
+                        style="width:100%; padding:0.5rem 0.7rem; border-radius:8px; background:var(--bg-card); border:1px solid var(--border); color:var(--text-main); font-size:0.8rem;" />
+                    <div style="display:flex; gap:0.45rem;">
+                        <input type="text" id="fb-manual-page-url" placeholder="Page URL or ID (Optional)"
+                            style="flex:1; padding:0.5rem 0.7rem; border-radius:8px; background:var(--bg-card); border:1px solid var(--border); color:var(--text-main); font-size:0.8rem;" />
+                        <button type="button" class="smart-btn-primary-sm" onclick="connectManualPageAfterLogin()">
+                            Select Page
+                        </button>
+                    </div>
+                </div>
+            </div>
+
             <!-- Ad Account Selector (shown when multiple Ad Accounts exist on that FB account) -->
             <div id="fb-ad-account-picker-wrap" style="display:none; margin-top:0.75rem;">
                 <label for="fb-modal-ad-account-select" style="display:block; font-size:0.76rem; font-weight:700; color:var(--text-muted); margin-bottom:0.3rem;">
@@ -7996,9 +8026,9 @@
                 </select>
             </div>
 
-            <!-- Collapsible Manual Token Connect (for environments without FB App OAuth) -->
-            <details id="fb-manual-token-details" style="margin-top:0.85rem; font-size:0.78rem; color:var(--text-muted);">
-                <summary style="cursor:pointer; font-weight:600; color:var(--primary);">Connect via Meta Access Token / Configure App ID</summary>
+            <!-- Collapsible Manual Token Connect (Superadmin / developer fallback only) -->
+            <details id="fb-manual-token-details" style="display:none; margin-top:0.85rem; font-size:0.78rem; color:var(--text-muted);">
+                <summary style="cursor:pointer; font-weight:600; color:var(--primary);">Developer: Access Token / App ID</summary>
                 <div style="margin-top:0.6rem; display:flex; gap:0.5rem;">
                     <input type="text" id="fb-manual-token-input" placeholder="Paste Facebook User / System Access Token..."
                         style="flex:1; padding:0.5rem 0.7rem; border-radius:8px; background:var(--bg-surface); border:1px solid var(--border); color:var(--text-main); font-size:0.78rem;" />
@@ -8011,8 +8041,9 @@
                 </div>
             </details>
 
-            <div style="display:flex; justify-content:flex-end; gap:0.6rem; margin-top:1.25rem;">
+            <div style="display:flex; justify-content:flex-end; flex-wrap:wrap; gap:0.6rem; margin-top:1.25rem;">
                 <button type="button" class="btn secondary sm" onclick="closeSmartModal('fb-connect-modal')">Cancel</button>
+                <button type="button" id="fb-save-page-only-btn" class="btn secondary sm" onclick="saveSelectedFbPageOnly()">Save &amp; Connect Page</button>
                 <button type="button" class="smart-btn-primary-sm" onclick="confirmSelectedFbPage()">Next: Link WhatsApp &rarr;</button>
             </div>
         </div>
@@ -8059,6 +8090,9 @@
 
             <button type="button" class="smart-btn-primary" style="width:100%; padding:0.75rem;" onclick="saveWhatsAppFacebookLink()">
                 Link Number
+            </button>
+            <button type="button" class="btn secondary sm" style="width:100%; margin-top:0.6rem; padding:0.6rem;" onclick="skipWhatsAppLinkForNow()">
+                Skip for Now (Connect WhatsApp Later)
             </button>
         </div>
     </div>
@@ -8388,7 +8422,7 @@
     <script src="/controllers/billingController.js?v=2.7"></script>
     <script src="/controllers/automationController.js?v=2.7"></script>
     <script src="/controllers/simulatorController.js?v=2.7"></script>
-    <script src="/controllers/adsController.js?v=3.4"></script>
+    <script src="/controllers/adsController.js?v=3.5"></script>
     <script src="/controllers/supportController.js?v=2.7"></script>
 </body>
 
