@@ -409,11 +409,10 @@ module.exports = async (req, res) => {
                 });
             }
 
-            // Determine saved or auto-linked Facebook integration
-            const hasSavedPage = Boolean(company && company.meta_fb_connected && company.meta_page_id && company.meta_page_id !== 'page_default');
-            const autoLinkedFromWaba = Boolean(!hasSavedPage && wabaActive);
+            // Determine saved Facebook integration (never fake a default "Test" page from WABA)
+            const hasSavedPage = Boolean(company && company.meta_fb_connected && company.meta_page_id && company.meta_page_id !== 'page_default' && !String(company.meta_page_id).startsWith('waba_auto_'));
 
-            // Ensure pages & adAccounts always include saved or auto-resolved entries
+            // Ensure pages includes the user's saved Facebook Page if connected
             if (hasSavedPage && !pages.some(p => String(p.id) === String(company.meta_page_id))) {
                 pages.unshift({
                     id: company.meta_page_id,
@@ -431,44 +430,22 @@ module.exports = async (req, res) => {
                     instagram_actor_id: company.meta_instagram_actor_id || null,
                     instagram_username: company.meta_instagram_username || null
                 })
-                : (pages[0] || null);
+                : null;
 
-            if (adAccounts.length === 0) {
-                adAccounts.push({
-                    id: (company && company.meta_ad_account_id) ? company.meta_ad_account_id : 'act_default',
-                    name: company ? `${company.name} Ad Account` : 'Primary Meta Ad Account',
-                    currency: 'INR',
-                    account_status: 1,
-                    has_payment_method: true,
-                    amount_spent: 0
-                });
-            }
-
-            if (pages.length === 0) {
-                const autoName = wabaBusinessName || (wabaNumbers[0] && wabaNumbers[0].verified_name) || (company ? company.name : 'Business Page');
-                pages.push({
-                    id: (company && company.meta_page_id) ? company.meta_page_id : (wabaActive ? `waba_auto_${wabaId || companyId}` : 'page_default'),
-                    name: autoName,
-                    category: wabaActive ? 'Auto-Linked via Active WABA' : 'Business Page',
-                    instagram_actor_id: company?.meta_instagram_actor_id || null,
-                    instagram_username: company?.meta_instagram_username || null
-                });
-            }
-
-            const resolvedPage = primaryPage || (autoLinkedFromWaba ? pages[0] : null);
             const primaryWaba = wabaNumbers[0] || null;
             const linkedWhatsappPhone = (company && company.meta_linked_whatsapp_phone) ||
                 (primaryWaba ? primaryWaba.display_phone_number : null) ||
                 (company && company.phone ? formatDisplayPhone(company.phone) : null);
 
-            const isConnected = Boolean(hasSavedPage || autoLinkedFromWaba);
+            const matchedWaba = wabaNumbers.find(w => formatIndiaPhone(w.display_phone_number) === formatIndiaPhone(linkedWhatsappPhone)) || primaryWaba;
+            const isConnected = Boolean(hasSavedPage);
 
             return res.status(200).json({
                 success: true,
                 waba_active: wabaActive,
                 waba_id: wabaId || null,
                 waba_business_name: wabaBusinessName || (primaryWaba ? primaryWaba.verified_name : null),
-                auto_linked_from_waba: autoLinkedFromWaba,
+                auto_linked_from_waba: false,
                 meta_app_id: metaAppId,
                 has_meta_oauth: Boolean(metaAppId),
                 has_app_secret: Boolean(metaAppSecret),
@@ -478,17 +455,17 @@ module.exports = async (req, res) => {
                 meta_error: metaError,
                 integration: {
                     is_connected: isConnected,
-                    connection_source: hasSavedPage ? 'facebook_oauth' : (autoLinkedFromWaba ? 'active_waba' : 'none'),
+                    connection_source: hasSavedPage ? 'facebook_oauth' : 'none',
                     fb_user_logged_in: Boolean(fbUserToken),
-                    fb_user_name: company?.meta_fb_user_name || graphAssets.fb_user?.name || wabaBusinessName || (company ? company.name : null),
-                    page_id: resolvedPage ? resolvedPage.id : null,
-                    page_name: resolvedPage ? resolvedPage.name : null,
-                    instagram_actor_id: (company && company.meta_instagram_actor_id) || (resolvedPage && resolvedPage.instagram_actor_id) || null,
-                    instagram_username: (company && company.meta_instagram_username) || (resolvedPage && resolvedPage.instagram_username) || null,
+                    fb_user_name: company?.meta_fb_user_name || (fbUserToken ? graphAssets.fb_user?.name : null) || null,
+                    page_id: primaryPage ? primaryPage.id : null,
+                    page_name: primaryPage ? primaryPage.name : null,
+                    instagram_actor_id: (company && company.meta_instagram_actor_id) || (primaryPage && primaryPage.instagram_actor_id) || null,
+                    instagram_username: (company && company.meta_instagram_username) || (primaryPage && primaryPage.instagram_username) || null,
                     ad_account_id: (company && company.meta_ad_account_id) || (adAccounts[0] ? adAccounts[0].id : null),
                     ad_account_name: adAccounts[0] ? adAccounts[0].name : null,
                     whatsapp_phone: linkedWhatsappPhone,
-                    whatsapp_phone_number_id: primaryWaba ? primaryWaba.phone_number_id : (wabaPhoneId || null),
+                    whatsapp_phone_number_id: matchedWaba ? matchedWaba.phone_number_id : (wabaPhoneId || null),
                     connected_at: company?.meta_fb_connected_at || null
                 },
                 waba_numbers: wabaNumbers,
@@ -672,7 +649,7 @@ module.exports = async (req, res) => {
     }
 
     // =========================================================================
-    // 4. POST REMOVE-INTEGRATION: Unlink Manual Facebook Page
+    // 4. POST REMOVE-INTEGRATION: Unlink Facebook Page
     // =========================================================================
     if (req.method === 'POST' && action === 'remove-integration') {
         try {
@@ -682,6 +659,7 @@ module.exports = async (req, res) => {
                     meta_page_name = NULL,
                     meta_page_access_token = NULL,
                     meta_user_access_token = NULL,
+                    meta_fb_user_name = NULL,
                     meta_ad_account_id = NULL,
                     meta_instagram_actor_id = NULL,
                     meta_instagram_username = NULL,
@@ -691,6 +669,31 @@ module.exports = async (req, res) => {
                 WHERE id = ${companyId}
             `;
             return res.status(200).json({ success: true });
+        } catch (err) {
+            return res.status(500).json({ error: err.message });
+        }
+    }
+
+    // =========================================================================
+    // 4B. POST SWITCH-WABA: Switch Active Business WhatsApp Number Independently
+    // =========================================================================
+    if (req.method === 'POST' && action === 'switch-waba') {
+        try {
+            const { whatsapp_phone, whatsapp_phone_number_id } = body;
+            const formattedWaPhone = whatsapp_phone ? formatDisplayPhone(whatsapp_phone) : null;
+            if (!formattedWaPhone) {
+                return res.status(400).json({ error: 'Valid WhatsApp number is required.' });
+            }
+            await sql`
+                UPDATE companies
+                SET meta_linked_whatsapp_phone = ${formattedWaPhone}
+                WHERE id = ${companyId}
+            `;
+            return res.status(200).json({
+                success: true,
+                whatsapp_phone: formattedWaPhone,
+                whatsapp_phone_number_id: whatsapp_phone_number_id || null
+            });
         } catch (err) {
             return res.status(500).json({ error: err.message });
         }

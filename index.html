@@ -1241,24 +1241,29 @@
                                 </div>
                             </div>
                             <div style="display: flex; flex-direction: column; align-items: flex-end; gap: 0.35rem;">
-                                <a href="javascript:void(0)" onclick="startFacebookIntegrationFlow()" class="smart-action-link">Change</a>
+                                <a href="javascript:void(0)" onclick="startFacebookIntegrationFlow(true)" class="smart-action-link">Change</a>
                                 <a href="javascript:void(0)" onclick="removeFacebookIntegration()" class="smart-action-link muted">Remove</a>
                             </div>
                         </div>
 
                         <hr style="border: none; border-top: 1px solid var(--border); margin: 1.25rem 0;" />
 
-                        <!-- Linked Business WhatsApp Number (Auto-populated from Active WABA) -->
+                        <!-- Linked Business WhatsApp Number (WABA Switcher) -->
                         <div class="smart-connected-row">
-                            <div>
+                            <div style="flex: 1; min-width: 220px;">
                                 <div style="font-size: 0.82rem; font-weight: 700; color: var(--text-muted); margin-bottom: 0.35rem;">Business WhatsApp Number</div>
                                 <div style="display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap;">
                                     <span id="int-wa-phone-display" style="font-weight: 800; font-size: 1rem; color: var(--text-main);">Not linked yet</span>
-                                    <span id="int-wa-waba-pill" class="smart-waba-pill" style="display: none;">Active WABA Auto-Used</span>
+                                    <span id="int-wa-waba-pill" class="smart-waba-pill" style="display: none;">Configured WABA</span>
+                                </div>
+                                <div id="int-wa-switcher-wrap" style="display: none; margin-top: 0.55rem; max-width: 340px;">
+                                    <select id="int-wa-waba-select" onchange="switchActiveWabaNumber(this.value)"
+                                        style="width: 100%; padding: 0.45rem 0.7rem; border-radius: 8px; background: var(--bg-surface); border: 1px solid var(--border); color: var(--text-main); font-size: 0.8rem; font-weight: 600;">
+                                    </select>
                                 </div>
                             </div>
                             <button type="button" class="smart-btn-primary-sm" onclick="openWaLinkModal()">
-                                Connect / Update WhatsApp
+                                Switch / Edit WhatsApp
                             </button>
                         </div>
 
@@ -7087,14 +7092,6 @@
                     <button type="button" class="btn primary sm" onclick="printCompanyReceipt()"
                         style="display: inline-flex; align-items: center; gap: 6px; padding: 0.35rem 0.75rem; font-size: 0.8rem;">
                         🖨️ <span>Print / Save PDF</span>
-                    </button>
-                    <button type="button" onclick="closeCompanyReceiptModal()" title="Close Receipt"
-                        style="background: none; border: none; color: var(--text-muted); cursor: pointer; font-size: 1.3rem; padding: 0 4px; line-height: 1; transition: color 0.15s ease;"
-                        onmouseover="this.style.color='var(--text-main)'"
-                        onmouseout="this.style.color='var(--text-muted)'">✕</button>
-                </div>
-            </div>
-
             <!-- Printable Receipt Body (Scrollable Interior) -->
             <div id="company-receipt-printable"
                 style="flex: 1 1 auto; overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch; padding: clamp(1rem, 2.5vw, 1.75rem);">
@@ -7923,19 +7920,6 @@
                 <button type="button" class="icon-btn" onclick="closeSmartModal('fb-connect-modal')">✕</button>
             </div>
 
-            <!-- Auto-Use Active WABA Account Quick Card -->
-            <div id="fb-modal-waba-auto-box" style="display:none; padding:0.85rem 1rem; border-radius:10px; background:rgba(16,185,129,0.12); border:1px solid rgba(16,185,129,0.35); margin-bottom:1rem;">
-                <div style="font-size:0.82rem; font-weight:700; color:#10b981; margin-bottom:0.35rem;">
-                    ✅ Active WABA Detected on This Account
-                </div>
-                <div id="fb-modal-waba-auto-desc" style="font-size:0.78rem; color:var(--text-main); margin-bottom:0.65rem;">
-                    We found an active WhatsApp Business Account. You can automatically use its linked Facebook Business account!
-                </div>
-                <button type="button" class="smart-btn-primary-sm" onclick="useActiveWabaAccount()" style="width:100%;">
-                    ⚡ Automatically Use Active WABA Account
-                </button>
-            </div>
-
             <!-- Logged-in Facebook Account Banner (Shown after Facebook OAuth login) -->
             <div id="fb-logged-in-banner" style="display:none; align-items:center; justify-content:space-between; gap:0.75rem; padding:0.7rem 0.9rem; border-radius:10px; background:rgba(24,119,242,0.12); border:1px solid rgba(24,119,242,0.35); margin-bottom:0.9rem;">
                 <div style="display:flex; align-items:center; gap:0.6rem; min-width:0;">
@@ -8058,6 +8042,7 @@
                     <span>Business WhatsApp Number</span>
                     <span id="wa-modal-waba-badge" class="smart-waba-pill" style="display:none;">Active WABA</span>
                 </label>
+                <div id="wa-modal-waba-pills" class="smart-chips-row" style="margin:0 0 0.5rem 0;"></div>
                 <input type="text" id="wa-modal-phone-input" placeholder="+91 98765 43210"
                     style="width:100%; padding:0.65rem 0.85rem; border-radius:10px; background:var(--bg-surface); border:1px solid var(--border); color:var(--text-main); font-size:0.95rem; font-weight:700;" />
                 <div style="font-size:0.74rem; color:var(--text-muted); margin-top:0.45rem;">
@@ -8403,7 +8388,7 @@
     <script src="/controllers/billingController.js?v=2.7"></script>
     <script src="/controllers/automationController.js?v=2.7"></script>
     <script src="/controllers/simulatorController.js?v=2.7"></script>
-    <script src="/controllers/adsController.js?v=3.2"></script>
+    <script src="/controllers/adsController.js?v=3.4"></script>
     <script src="/controllers/supportController.js?v=2.7"></script>
 </body>
 
