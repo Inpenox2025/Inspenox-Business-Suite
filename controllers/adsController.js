@@ -952,6 +952,8 @@
         if (!box) return;
         const redirectInput = document.getElementById('fb-oauth-redirect-url-display');
         if (redirectInput) redirectInput.value = `${window.location.origin}/fb-callback.html`;
+        const domEl = document.getElementById('fb-oauth-domain-display');
+        if (domEl) domEl.textContent = window.location.hostname || 'marketing.inspenox.in';
         const show = forceShow !== null ? forceShow : (box.style.display === 'none');
         box.style.display = show ? 'block' : 'none';
     }
@@ -977,6 +979,8 @@
             toast('Please enter a valid numeric Facebook App ID.', 'warning');
             return;
         }
+        // Open popup synchronously on click to avoid browser popup-blocker after await fetch
+        const preopenedPopup = window.open('about:blank', 'inspenox_fb_oauth', 'width=620,height=720,scrollbars=yes');
         try {
             const res = await apiFetch('/api/ads?action=save-app-config', {
                 method: 'POST',
@@ -989,6 +993,7 @@
             });
             const data = await res.json();
             if (!data.success) {
+                if (preopenedPopup && !preopenedPopup.closed) preopenedPopup.close();
                 toast(data.error || 'Failed to save Facebook App ID', 'error');
                 return;
             }
@@ -999,8 +1004,9 @@
             adsAssets.fb_oauth_mode = data.fb_oauth_mode || 'token';
             toggleFbAppSetupBox(false);
             toast('Facebook App ID saved! Opening Facebook Login...', 'success');
-            triggerFacebookOAuth();
+            triggerFacebookOAuth({ preopenedPopup });
         } catch (err) {
+            if (preopenedPopup && !preopenedPopup.closed) preopenedPopup.close();
             toast('Error saving Meta App ID: ' + err.message, 'error');
         }
     }
@@ -1009,6 +1015,7 @@
     function triggerFacebookOAuth(opts = {}) {
         const appId = adsAssets?.meta_app_id;
         if (!appId) {
+            if (opts.preopenedPopup && !opts.preopenedPopup.closed) opts.preopenedPopup.close();
             toggleFbAppSetupBox(true);
             toast('Enter your Facebook App ID below once to enable direct Facebook Login.', 'info');
             return;
@@ -1028,7 +1035,12 @@
             oauthUrl += '&auth_type=reauthenticate';
         }
 
-        const popup = window.open(oauthUrl, 'inspenox_fb_oauth', 'width=620,height=720,scrollbars=yes');
+        let popup = opts.preopenedPopup;
+        if (popup && !popup.closed) {
+            popup.location.href = oauthUrl;
+        } else {
+            popup = window.open(oauthUrl, 'inspenox_fb_oauth', 'width=620,height=720,scrollbars=yes');
+        }
         if (!popup) {
             toast('Popup blocked by browser. Redirecting to Facebook Login in this tab...', 'info');
             window.location.href = oauthUrl;

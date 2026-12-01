@@ -7975,8 +7975,10 @@
                 <div style="font-size:0.84rem; font-weight:700; color:var(--text-main); margin-bottom:0.35rem;">
                     🔧 One-Time Facebook Login Setup
                 </div>
-                <p style="font-size:0.75rem; color:var(--text-muted); margin:0 0 0.65rem 0; line-height:1.45;">
-                    Enter your <a href="https://developers.facebook.com/apps/" target="_blank" rel="noopener noreferrer" style="color:var(--primary); font-weight:600;">Meta App ID</a> and add this Valid OAuth Redirect URI in Facebook Login &rarr; Settings:
+                <p style="font-size:0.75rem; color:var(--text-muted); margin:0 0 0.5rem 0; line-height:1.45;">
+                    In <a href="https://developers.facebook.com/apps/" target="_blank" rel="noopener noreferrer" style="color:var(--primary); font-weight:600;">Meta App Settings</a>, add:
+                    <br>1. <b>App Domains:</b> <code id="fb-oauth-domain-display">marketing.inspenox.in</code>
+                    <br>2. <b>Valid OAuth Redirect URI:</b>
                 </p>
                 <div style="display:flex; gap:0.4rem; margin-bottom:0.65rem;">
                     <input type="text" id="fb-oauth-redirect-url-display" readonly
@@ -7984,7 +7986,7 @@
                     <button type="button" class="btn secondary sm" onclick="copyFbRedirectUri()" style="font-size:0.72rem;">Copy</button>
                 </div>
                 <div style="display:grid; grid-template-columns:1fr 1fr; gap:0.5rem; margin-bottom:0.65rem;">
-                    <input type="text" id="fb-setup-app-id" placeholder="Facebook App ID (e.g. 1234567890)"
+                    <input type="text" id="fb-setup-app-id" placeholder="Facebook App ID (e.g. 2522884154796226)"
                         style="padding:0.5rem 0.65rem; border-radius:8px; background:var(--bg-card); border:1px solid var(--border); color:var(--text-main); font-size:0.78rem;" />
                     <input type="password" id="fb-setup-app-secret" placeholder="App Secret (Optional)"
                         style="padding:0.5rem 0.65rem; border-radius:8px; background:var(--bg-card); border:1px solid var(--border); color:var(--text-main); font-size:0.78rem;" />
@@ -8401,7 +8403,7 @@
     <script src="/controllers/billingController.js?v=2.7"></script>
     <script src="/controllers/automationController.js?v=2.7"></script>
     <script src="/controllers/simulatorController.js?v=2.7"></script>
-    <script src="/controllers/adsController.js?v=3.1"></script>
+    <script src="/controllers/adsController.js?v=3.2"></script>
     <script src="/controllers/supportController.js?v=2.7"></script>
 </body>
 
