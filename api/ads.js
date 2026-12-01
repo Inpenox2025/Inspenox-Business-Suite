@@ -82,9 +82,58 @@ async function ensureAdsTables(sql) {
         await sql`ALTER TABLE companies ADD COLUMN IF NOT EXISTS meta_linked_whatsapp_phone TEXT;`;
         await sql`ALTER TABLE companies ADD COLUMN IF NOT EXISTS meta_fb_connected BOOLEAN DEFAULT FALSE;`;
         await sql`ALTER TABLE companies ADD COLUMN IF NOT EXISTS meta_fb_connected_at TIMESTAMPTZ;`;
+        await sql`ALTER TABLE companies ADD COLUMN IF NOT EXISTS meta_app_id TEXT;`;
+        await sql`ALTER TABLE companies ADD COLUMN IF NOT EXISTS meta_fb_user_name TEXT;`;
+
+        await sql`
+            CREATE TABLE IF NOT EXISTS platform_settings (
+                key TEXT PRIMARY KEY,
+                value JSONB DEFAULT '{}',
+                updated_at TIMESTAMPTZ DEFAULT NOW()
+            );
+        `;
     } catch (e) {
         console.warn('ensureAdsTables warning in ads.js:', e.message);
     }
+}
+
+async function resolveMetaAppConfig(sql, company, env, activeToken) {
+    let appId = (company && (company.meta_app_id || company.whatsapp_app_id)) ||
+        env.META_APP_ID || env.FACEBOOK_APP_ID || env.WHATSAPP_APP_ID || '';
+    let appSecret = env.META_APP_SECRET || env.FACEBOOK_APP_SECRET || '';
+
+    appId = /^\d+$/.test(String(appId).trim()) ? String(appId).trim() : null;
+
+    if (!appId || !appSecret) {
+        try {
+            const rows = await sql`SELECT value FROM platform_settings WHERE key = 'meta_oauth_config' LIMIT 1`;
+            if (rows.length > 0 && rows[0].value) {
+                const cfg = typeof rows[0].value === 'string' ? JSON.parse(rows[0].value) : rows[0].value;
+                if (!appId && cfg.meta_app_id && /^\d+$/.test(String(cfg.meta_app_id).trim())) {
+                    appId = String(cfg.meta_app_id).trim();
+                }
+                if (!appSecret && cfg.meta_app_secret) {
+                    appSecret = String(cfg.meta_app_secret).trim();
+                }
+            }
+        } catch (e) {}
+    }
+
+    // Auto-discover App ID directly from active WABA / Meta token via Graph API /app
+    if (!appId && activeToken) {
+        try {
+            const appRes = await fetch(`https://graph.facebook.com/v20.0/app?fields=id,name&access_token=${encodeURIComponent(activeToken)}`);
+            const appJson = await appRes.json();
+            if (appJson && appJson.id && /^\d+$/.test(String(appJson.id).trim())) {
+                appId = String(appJson.id).trim();
+            }
+        } catch (e) {}
+    }
+
+    return {
+        metaAppId: appId,
+        metaAppSecret: appSecret || null
+    };
 }
 
 async function discoverMetaGraphAssets(token) {
@@ -92,6 +141,7 @@ async function discoverMetaGraphAssets(token) {
         fb_user: null,
         ad_accounts: [],
         pages: [],
+        waba_numbers: [],
         has_payment_method: false,
         error: null
     };
@@ -99,10 +149,14 @@ async function discoverMetaGraphAssets(token) {
 
     try {
         // 1. Facebook User / System User Identity
-        const meRes = await fetch(`https://graph.facebook.com/v20.0/me?fields=id,name&access_token=${encodeURIComponent(token)}`);
+        const meRes = await fetch(`https://graph.facebook.com/v20.0/me?fields=id,name,picture{url}&access_token=${encodeURIComponent(token)}`);
         const meData = await meRes.json();
         if (meData && meData.id && !meData.error) {
-            result.fb_user = { id: meData.id, name: meData.name || 'Facebook Account' };
+            result.fb_user = {
+                id: meData.id,
+                name: meData.name || 'Facebook Account',
+                picture_url: meData.picture?.data?.url || null
+            };
         } else if (meData && meData.error) {
             result.error = meData.error.message;
         }
@@ -112,7 +166,7 @@ async function discoverMetaGraphAssets(token) {
 
     try {
         // 2. Ad Accounts
-        const adAccRes = await fetch(`https://graph.facebook.com/v20.0/me/adaccounts?fields=id,name,account_status,currency,funding_source_details,balance,amount_spent&access_token=${encodeURIComponent(token)}`);
+        const adAccRes = await fetch(`https://graph.facebook.com/v20.0/me/adaccounts?fields=id,name,account_status,currency,funding_source_details,balance,amount_spent&limit=50&access_token=${encodeURIComponent(token)}`);
         const adAccData = await adAccRes.json();
         if (adAccData && Array.isArray(adAccData.data)) {
             result.ad_accounts = adAccData.data.map(acc => {
@@ -135,25 +189,58 @@ async function discoverMetaGraphAssets(token) {
         if (!result.error) result.error = e.message;
     }
 
+    const pagesMap = new Map();
+    const addPage = (p) => {
+        if (!p || !p.id || pagesMap.has(String(p.id))) return;
+        pagesMap.set(String(p.id), {
+            id: String(p.id),
+            name: p.name || `Facebook Page (${p.id})`,
+            category: p.category || 'Business Page',
+            picture_url: p.picture?.data?.url || p.picture_url || null,
+            access_token: p.access_token || null,
+            instagram_actor_id: p.instagram_business_account ? p.instagram_business_account.id : (p.instagram_actor_id || null),
+            instagram_username: p.instagram_business_account ? p.instagram_business_account.username : (p.instagram_username || null)
+        });
+    };
+
     try {
-        // 3. Facebook Pages + Linked Instagram Business Accounts
-        const pageRes = await fetch(`https://graph.facebook.com/v20.0/me/accounts?fields=id,name,category,access_token,picture{url},instagram_business_account{id,username}&access_token=${encodeURIComponent(token)}`);
+        // 3. Facebook Pages directly managed by the user (/me/accounts)
+        const pageRes = await fetch(`https://graph.facebook.com/v20.0/me/accounts?fields=id,name,category,access_token,picture{url},instagram_business_account{id,username}&limit=100&access_token=${encodeURIComponent(token)}`);
         const pageData = await pageRes.json();
         if (pageData && Array.isArray(pageData.data)) {
-            result.pages = pageData.data.map(p => ({
-                id: p.id,
-                name: p.name,
-                category: p.category || 'Business Page',
-                picture_url: p.picture?.data?.url || null,
-                access_token: p.access_token || null,
-                instagram_actor_id: p.instagram_business_account ? p.instagram_business_account.id : null,
-                instagram_username: p.instagram_business_account ? p.instagram_business_account.username : null
-            }));
+            pageData.data.forEach(addPage);
         }
-    } catch (e) {
-        // Non-fatal if token doesn't have pages_show_list
-    }
+    } catch (e) {}
 
+    try {
+        // 4. Business Manager owned Pages & WABAs (best-effort if business_management granted)
+        const bizRes = await fetch(`https://graph.facebook.com/v20.0/me/businesses?fields=id,name,owned_pages{id,name,category,access_token,picture{url},instagram_business_account{id,username}},owned_whatsapp_business_accounts{id,name,phone_numbers{id,display_phone_number,verified_name,status}}&limit=25&access_token=${encodeURIComponent(token)}`);
+        const bizData = await bizRes.json();
+        if (bizData && Array.isArray(bizData.data)) {
+            bizData.data.forEach(biz => {
+                if (biz.owned_pages && Array.isArray(biz.owned_pages.data)) {
+                    biz.owned_pages.data.forEach(addPage);
+                }
+                if (biz.owned_whatsapp_business_accounts && Array.isArray(biz.owned_whatsapp_business_accounts.data)) {
+                    biz.owned_whatsapp_business_accounts.data.forEach(waba => {
+                        if (waba.phone_numbers && Array.isArray(waba.phone_numbers.data)) {
+                            waba.phone_numbers.data.forEach(ph => {
+                                result.waba_numbers.push({
+                                    waba_id: waba.id,
+                                    phone_number_id: ph.id,
+                                    display_phone_number: formatDisplayPhone(ph.display_phone_number || ''),
+                                    verified_name: ph.verified_name || waba.name || biz.name || 'Business WhatsApp',
+                                    status: ph.status || 'CONNECTED'
+                                });
+                            });
+                        }
+                    });
+                }
+            });
+        }
+    } catch (e) {}
+
+    result.pages = Array.from(pagesMap.values());
     return result;
 }
 
@@ -288,8 +375,7 @@ module.exports = async (req, res) => {
     const fbUserToken = (company && company.meta_user_access_token) ? company.meta_user_access_token : null;
     const activeToken = fbUserToken || wabaToken || null;
 
-    const rawAppId = (company && company.whatsapp_app_id) || env.META_APP_ID || env.FACEBOOK_APP_ID || env.WHATSAPP_APP_ID || '';
-    const metaAppId = /^\d+$/.test(String(rawAppId).trim()) ? String(rawAppId).trim() : null;
+    const { metaAppId, metaAppSecret } = await resolveMetaAppConfig(sql, company, env, activeToken);
 
     const action = query.action || body.action || (req.method === 'POST' ? 'create' : 'list');
 
@@ -313,6 +399,15 @@ module.exports = async (req, res) => {
             let pages = graphAssets.pages || [];
             let hasPaymentMethod = graphAssets.has_payment_method;
             const metaError = graphAssets.error;
+
+            // Merge any WABA numbers discovered via Facebook Business Manager
+            if (Array.isArray(graphAssets.waba_numbers)) {
+                graphAssets.waba_numbers.forEach(wn => {
+                    if (wn.display_phone_number && !wabaNumbers.some(x => x.phone_number_id === wn.phone_number_id)) {
+                        wabaNumbers.push({ ...wn, is_preverified: true });
+                    }
+                });
+            }
 
             // Determine saved or auto-linked Facebook integration
             const hasSavedPage = Boolean(company && company.meta_fb_connected && company.meta_page_id && company.meta_page_id !== 'page_default');
@@ -376,13 +471,16 @@ module.exports = async (req, res) => {
                 auto_linked_from_waba: autoLinkedFromWaba,
                 meta_app_id: metaAppId,
                 has_meta_oauth: Boolean(metaAppId),
+                has_app_secret: Boolean(metaAppSecret),
+                fb_oauth_mode: metaAppSecret ? 'code' : 'token',
                 has_meta_token: Boolean(activeToken),
                 has_payment_method: hasPaymentMethod || true,
                 meta_error: metaError,
                 integration: {
                     is_connected: isConnected,
                     connection_source: hasSavedPage ? 'facebook_oauth' : (autoLinkedFromWaba ? 'active_waba' : 'none'),
-                    fb_user_name: graphAssets.fb_user?.name || wabaBusinessName || (company ? company.name : null),
+                    fb_user_logged_in: Boolean(fbUserToken),
+                    fb_user_name: company?.meta_fb_user_name || graphAssets.fb_user?.name || wabaBusinessName || (company ? company.name : null),
                     page_id: resolvedPage ? resolvedPage.id : null,
                     page_name: resolvedPage ? resolvedPage.name : null,
                     instagram_actor_id: (company && company.meta_instagram_actor_id) || (resolvedPage && resolvedPage.instagram_actor_id) || null,
@@ -404,14 +502,106 @@ module.exports = async (req, res) => {
     }
 
     // =========================================================================
+    // 1B. POST SAVE-APP-CONFIG: Save Meta App ID (and optional App Secret) for Facebook Login
+    // =========================================================================
+    if (req.method === 'POST' && action === 'save-app-config') {
+        try {
+            const cleanAppId = String(body.meta_app_id || '').trim();
+            const cleanSecret = String(body.meta_app_secret || '').trim();
+            if (!/^\d{6,30}$/.test(cleanAppId)) {
+                return res.status(400).json({ error: 'Please enter a valid numeric Meta / Facebook App ID.' });
+            }
+
+            const cfgPayload = {
+                meta_app_id: cleanAppId,
+                ...(cleanSecret ? { meta_app_secret: cleanSecret } : {})
+            };
+
+            await sql`
+                INSERT INTO platform_settings (key, value, updated_at)
+                VALUES ('meta_oauth_config', ${JSON.stringify(cfgPayload)}::jsonb, NOW())
+                ON CONFLICT (key) DO UPDATE
+                SET value = platform_settings.value || ${JSON.stringify(cfgPayload)}::jsonb,
+                    updated_at = NOW()
+            `;
+
+            await sql`
+                UPDATE companies
+                SET meta_app_id = ${cleanAppId}
+                WHERE id = ${companyId}
+            `;
+
+            return res.status(200).json({
+                success: true,
+                meta_app_id: cleanAppId,
+                has_app_secret: Boolean(cleanSecret || metaAppSecret),
+                fb_oauth_mode: (cleanSecret || metaAppSecret) ? 'code' : 'token'
+            });
+        } catch (err) {
+            return res.status(500).json({ error: err.message });
+        }
+    }
+
+    // =========================================================================
+    // 1C. POST FB-OAUTH-EXCHANGE: Exchange Facebook OAuth Code for User Token + Pages
+    // =========================================================================
+    if (req.method === 'POST' && action === 'fb-oauth-exchange') {
+        try {
+            const { code, redirect_uri } = body;
+            if (!code) return res.status(400).json({ error: 'OAuth code is required.' });
+            if (!metaAppId || !metaAppSecret) {
+                return res.status(400).json({ error: 'Meta App ID and App Secret are required for code exchange.' });
+            }
+
+            const exUrl = `https://graph.facebook.com/v20.0/oauth/access_token?client_id=${encodeURIComponent(metaAppId)}&redirect_uri=${encodeURIComponent(redirect_uri)}&client_secret=${encodeURIComponent(metaAppSecret)}&code=${encodeURIComponent(code)}`;
+            const exRes = await fetch(exUrl);
+            const exJson = await exRes.json();
+            if (!exJson || !exJson.access_token) {
+                return res.status(400).json({ error: exJson?.error?.message || 'Facebook code exchange failed.' });
+            }
+
+            let userToken = exJson.access_token;
+            // Attempt upgrade to 60-day long-lived user token
+            try {
+                const llUrl = `https://graph.facebook.com/v20.0/oauth/access_token?grant_type=fb_exchange_token&client_id=${encodeURIComponent(metaAppId)}&client_secret=${encodeURIComponent(metaAppSecret)}&fb_exchange_token=${encodeURIComponent(userToken)}`;
+                const llRes = await fetch(llUrl);
+                const llJson = await llRes.json();
+                if (llJson && llJson.access_token) userToken = llJson.access_token;
+            } catch (e) {}
+
+            const graphAssets = await discoverMetaGraphAssets(userToken);
+            return res.status(200).json({
+                success: true,
+                fb_user: graphAssets.fb_user,
+                pages: graphAssets.pages,
+                ad_accounts: graphAssets.ad_accounts,
+                waba_numbers: graphAssets.waba_numbers,
+                access_token: userToken
+            });
+        } catch (err) {
+            return res.status(500).json({ error: err.message });
+        }
+    }
+
+    // =========================================================================
     // 2. POST VERIFY-FB-TOKEN: Exchange / Validate Facebook User Token & Fetch Pages
     // =========================================================================
     if (req.method === 'POST' && action === 'verify-fb-token') {
         try {
             const { access_token } = body;
-            const cleanToken = String(access_token || '').trim();
+            let cleanToken = String(access_token || '').trim();
             if (!cleanToken) {
                 return res.status(400).json({ error: 'Facebook access token is required.' });
+            }
+
+            // Optionally exchange short-lived token for 60-day token if App Secret is available
+            if (metaAppId && metaAppSecret) {
+                try {
+                    const llUrl = `https://graph.facebook.com/v20.0/oauth/access_token?grant_type=fb_exchange_token&client_id=${encodeURIComponent(metaAppId)}&client_secret=${encodeURIComponent(metaAppSecret)}&fb_exchange_token=${encodeURIComponent(cleanToken)}`;
+                    const llRes = await fetch(llUrl);
+                    const llJson = await llRes.json();
+                    if (llJson && llJson.access_token) cleanToken = llJson.access_token;
+                } catch (e) {}
             }
 
             const graphAssets = await discoverMetaGraphAssets(cleanToken);
@@ -424,6 +614,7 @@ module.exports = async (req, res) => {
                 fb_user: graphAssets.fb_user,
                 pages: graphAssets.pages,
                 ad_accounts: graphAssets.ad_accounts,
+                waba_numbers: graphAssets.waba_numbers,
                 access_token: cleanToken
             });
         } catch (err) {
@@ -441,6 +632,7 @@ module.exports = async (req, res) => {
                 page_name,
                 page_access_token,
                 user_access_token,
+                fb_user_name,
                 ad_account_id,
                 instagram_actor_id,
                 instagram_username,
@@ -457,6 +649,7 @@ module.exports = async (req, res) => {
                     meta_page_name = ${resolvedPageName},
                     meta_page_access_token = COALESCE(${page_access_token || null}, meta_page_access_token),
                     meta_user_access_token = COALESCE(${user_access_token || null}, meta_user_access_token),
+                    meta_fb_user_name = COALESCE(${fb_user_name || null}, meta_fb_user_name),
                     meta_ad_account_id = COALESCE(${ad_account_id || null}, meta_ad_account_id),
                     meta_instagram_actor_id = COALESCE(${instagram_actor_id || null}, meta_instagram_actor_id),
                     meta_instagram_username = COALESCE(${instagram_username || null}, meta_instagram_username),

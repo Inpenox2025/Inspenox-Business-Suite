@@ -755,7 +755,7 @@
                 </footer>
             </section>
 
-            <!-- Meta Ads Manager View -->
+            <!-- Meta Manager View -->
             <section id="view-ads" class="view">
                 <div class="smart-ads-topbar">
                     <div class="smart-ads-title-wrap">
@@ -841,7 +841,7 @@
                     </div>
                     <div class="smart-ads-overview-grid">
                         <div class="smart-ads-kpi-card">
-                            <div class="smart-ads-kpi-label">Campaigns <span title="Total Smart Ad campaigns created">&#9432;</span></div>
+                            <div class="smart-ads-kpi-label">Campaigns <span title="Total MetaAd campaigns created">&#9432;</span></div>
                             <div id="ad-metric-campaigns" class="smart-ads-kpi-val">0</div>
                         </div>
                         <div class="smart-ads-kpi-card">
@@ -1013,7 +1013,7 @@
                                         </div>
                                         <div class="include-item">
                                             <div class="include-icon">🎯</div>
-                                            <div class="include-title">Smart Targeting</div>
+                                            <div class="include-title">MetaTargeting</div>
                                             <div class="include-desc">Auto-optimized placement across FB &amp; IG feeds.</div>
                                         </div>
                                     </div>
@@ -1176,7 +1176,7 @@
                                     <ul>
                                         <li>Adding more locations can reduce lead cost by up to 40%.</li>
                                         <li>AI helps optimise targeting based on past data.</li>
-                                        <li>Smart targeting can improve performance by 30–50%.</li>
+                                        <li>Metatargeting can improve performance by 30–50%.</li>
                                     </ul>
                                 </div>
                             </div>
@@ -7936,6 +7936,28 @@
                 </button>
             </div>
 
+            <!-- Logged-in Facebook Account Banner (Shown after Facebook OAuth login) -->
+            <div id="fb-logged-in-banner" style="display:none; align-items:center; justify-content:space-between; gap:0.75rem; padding:0.7rem 0.9rem; border-radius:10px; background:rgba(24,119,242,0.12); border:1px solid rgba(24,119,242,0.35); margin-bottom:0.9rem;">
+                <div style="display:flex; align-items:center; gap:0.6rem; min-width:0;">
+                    <img id="fb-logged-in-avatar" src="" alt="" style="width:32px; height:32px; border-radius:50%; object-fit:cover; display:none;" />
+                    <div style="min-width:0;">
+                        <div style="font-size:0.82rem; font-weight:700; color:var(--text-main);" id="fb-logged-in-name">Logged in with Facebook</div>
+                        <div style="font-size:0.72rem; color:#10b981; font-weight:600;">Select a Facebook Page from your account below</div>
+                    </div>
+                </div>
+                <button type="button" class="btn secondary sm" onclick="triggerFacebookOAuth({ reauth: true })" style="font-size:0.72rem; white-space:nowrap;">
+                    Switch Account
+                </button>
+            </div>
+
+            <!-- OAuth Error / Scope Fallback Helper -->
+            <div id="fb-oauth-error-box" style="display:none; padding:0.8rem 0.95rem; border-radius:10px; background:rgba(241,92,109,0.1); border:1px solid rgba(241,92,109,0.35); margin-bottom:0.9rem; font-size:0.78rem; color:var(--text-main);">
+                <div id="fb-oauth-error-text" style="margin-bottom:0.55rem;"></div>
+                <button type="button" class="btn secondary sm" onclick="triggerFacebookOAuth({ basicScopesOnly: true })" style="font-size:0.75rem;">
+                    Retry Login with Basic Pages Permission
+                </button>
+            </div>
+
             <!-- Facebook OAuth + Create Page Actions -->
             <div style="display:flex; flex-direction:column; gap:0.65rem; align-items:center; margin-bottom:1rem;">
                 <button type="button" id="btn-fb-oauth-login" class="smart-fb-login-btn" style="width:100%; justify-content:center;" onclick="triggerFacebookOAuth()">
@@ -7948,19 +7970,58 @@
                 </a>
             </div>
 
+            <!-- 1-Time Meta App Setup Box (Shown if META_APP_ID is not yet configured) -->
+            <div id="fb-app-setup-box" style="display:none; padding:0.9rem 1rem; border-radius:10px; background:var(--bg-surface); border:1px solid var(--primary); margin-bottom:1rem;">
+                <div style="font-size:0.84rem; font-weight:700; color:var(--text-main); margin-bottom:0.35rem;">
+                    🔧 One-Time Facebook Login Setup
+                </div>
+                <p style="font-size:0.75rem; color:var(--text-muted); margin:0 0 0.65rem 0; line-height:1.45;">
+                    Enter your <a href="https://developers.facebook.com/apps/" target="_blank" rel="noopener noreferrer" style="color:var(--primary); font-weight:600;">Meta App ID</a> and add this Valid OAuth Redirect URI in Facebook Login &rarr; Settings:
+                </p>
+                <div style="display:flex; gap:0.4rem; margin-bottom:0.65rem;">
+                    <input type="text" id="fb-oauth-redirect-url-display" readonly
+                        style="flex:1; padding:0.4rem 0.6rem; border-radius:6px; background:var(--bg-card); border:1px solid var(--border); color:var(--text-main); font-size:0.72rem; font-family:monospace;" />
+                    <button type="button" class="btn secondary sm" onclick="copyFbRedirectUri()" style="font-size:0.72rem;">Copy</button>
+                </div>
+                <div style="display:grid; grid-template-columns:1fr 1fr; gap:0.5rem; margin-bottom:0.65rem;">
+                    <input type="text" id="fb-setup-app-id" placeholder="Facebook App ID (e.g. 1234567890)"
+                        style="padding:0.5rem 0.65rem; border-radius:8px; background:var(--bg-card); border:1px solid var(--border); color:var(--text-main); font-size:0.78rem;" />
+                    <input type="password" id="fb-setup-app-secret" placeholder="App Secret (Optional)"
+                        style="padding:0.5rem 0.65rem; border-radius:8px; background:var(--bg-card); border:1px solid var(--border); color:var(--text-main); font-size:0.78rem;" />
+                </div>
+                <button type="button" class="smart-btn-primary-sm" onclick="saveMetaAppConfigAndLogin()" style="width:100%;">
+                    Save App ID &amp; Open Facebook Login &rarr;
+                </button>
+            </div>
+
             <div class="smart-or-divider"><span>Or Select Connected Page</span></div>
 
             <div id="fb-pages-radio-list" style="margin-top:0.75rem; max-height:220px; overflow-y:auto;">
                 <!-- Populated dynamically -->
             </div>
 
+            <!-- Ad Account Selector (shown when multiple Ad Accounts exist on that FB account) -->
+            <div id="fb-ad-account-picker-wrap" style="display:none; margin-top:0.75rem;">
+                <label for="fb-modal-ad-account-select" style="display:block; font-size:0.76rem; font-weight:700; color:var(--text-muted); margin-bottom:0.3rem;">
+                    Ad Account
+                </label>
+                <select id="fb-modal-ad-account-select" onchange="onModalAdAccountChange(this.value)"
+                    style="width:100%; padding:0.5rem 0.7rem; border-radius:8px; background:var(--bg-surface); border:1px solid var(--border); color:var(--text-main); font-size:0.8rem;">
+                </select>
+            </div>
+
             <!-- Collapsible Manual Token Connect (for environments without FB App OAuth) -->
             <details id="fb-manual-token-details" style="margin-top:0.85rem; font-size:0.78rem; color:var(--text-muted);">
-                <summary style="cursor:pointer; font-weight:600; color:var(--primary);">Connect via Meta Access Token (Optional)</summary>
+                <summary style="cursor:pointer; font-weight:600; color:var(--primary);">Connect via Meta Access Token / Configure App ID</summary>
                 <div style="margin-top:0.6rem; display:flex; gap:0.5rem;">
                     <input type="text" id="fb-manual-token-input" placeholder="Paste Facebook User / System Access Token..."
                         style="flex:1; padding:0.5rem 0.7rem; border-radius:8px; background:var(--bg-surface); border:1px solid var(--border); color:var(--text-main); font-size:0.78rem;" />
                     <button type="button" class="btn secondary sm" onclick="connectViaManualFbToken()">Verify</button>
+                </div>
+                <div style="margin-top:0.5rem; text-align:right;">
+                    <a href="javascript:void(0)" onclick="toggleFbAppSetupBox()" style="color:var(--primary); font-size:0.74rem; font-weight:600;">
+                        Configure / Update Facebook App ID
+                    </a>
                 </div>
             </details>
 
@@ -8035,7 +8096,7 @@
     <div id="ad-extend-modal" class="smart-modal-overlay hidden" onclick="if(event.target === this) closeSmartModal('ad-extend-modal')">
         <div class="smart-modal-box" style="max-width:440px;">
             <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:1rem;">
-                <h3 style="margin:0; font-size:1.1rem; color:var(--text-main);">Extend Smart Ad</h3>
+                <h3 style="margin:0; font-size:1.1rem; color:var(--text-main);">Extend MetaAd</h3>
                 <button type="button" class="icon-btn" onclick="closeSmartModal('ad-extend-modal')">✕</button>
             </div>
             <p style="font-size:0.82rem; color:var(--text-muted); margin:0 0 1rem 0;">
@@ -8340,7 +8401,7 @@
     <script src="/controllers/billingController.js?v=2.7"></script>
     <script src="/controllers/automationController.js?v=2.7"></script>
     <script src="/controllers/simulatorController.js?v=2.7"></script>
-    <script src="/controllers/adsController.js?v=3.0"></script>
+    <script src="/controllers/adsController.js?v=3.1"></script>
     <script src="/controllers/supportController.js?v=2.7"></script>
 </body>
 

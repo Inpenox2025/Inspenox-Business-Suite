@@ -35,8 +35,11 @@
     let currentDetailPlatform = 'facebook';
     let extendState = { id: null, days: 7, budget: 2999 };
     let selectedFbUserToken = null;
+    let selectedFbUser = null;
     let selectedFbPage = null;
     let discoveredPages = [];
+    let discoveredAdAccounts = [];
+    let discoveredWabaNumbers = [];
     let pickerMediaItems = [];
 
     let currentAdForm = createDefaultForm();
@@ -141,7 +144,7 @@
         const coId = getActiveCompanyId();
         const grid = document.getElementById('ads-cards-grid');
         if (grid) {
-            grid.innerHTML = `<div style="grid-column:1/-1; text-align:center; padding:2.5rem; color:var(--text-muted);"><div class="spinner sm" style="margin:0 auto 0.5rem auto;"></div>Loading Smart Ads &amp; WABA integration status...</div>`;
+            grid.innerHTML = `<div style="grid-column:1/-1; text-align:center; padding:2.5rem; color:var(--text-muted);"><div class="spinner sm" style="margin:0 auto 0.5rem auto;"></div>Loading Meta Ads &amp; WABA integration status...</div>`;
         }
 
         try {
@@ -894,7 +897,19 @@
                 autoBox.style.display = 'none';
             }
         }
+        const redirectInput = document.getElementById('fb-oauth-redirect-url-display');
+        if (redirectInput) redirectInput.value = `${window.location.origin}/fb-callback.html`;
+        const setupBox = document.getElementById('fb-app-setup-box');
+        if (setupBox) setupBox.style.display = 'none';
+        const errBox = document.getElementById('fb-oauth-error-box');
+        if (errBox) errBox.style.display = 'none';
+        if (adsAssets?.meta_app_id) {
+            const appIdInput = document.getElementById('fb-setup-app-id');
+            if (appIdInput) appIdInput.value = adsAssets.meta_app_id;
+        }
+        renderFbLoggedInBanner();
         renderFbPagesRadioList();
+        renderModalAdAccounts();
         openSmartModal('fb-connect-modal');
     }
     window.continueFromFbSteps = continueFromFbSteps;
@@ -932,46 +947,181 @@
     }
     window.useActiveWabaAccount = useActiveWabaAccount;
 
-    function triggerFacebookOAuth() {
+    function toggleFbAppSetupBox(forceShow = null) {
+        const box = document.getElementById('fb-app-setup-box');
+        if (!box) return;
+        const redirectInput = document.getElementById('fb-oauth-redirect-url-display');
+        if (redirectInput) redirectInput.value = `${window.location.origin}/fb-callback.html`;
+        const show = forceShow !== null ? forceShow : (box.style.display === 'none');
+        box.style.display = show ? 'block' : 'none';
+    }
+    window.toggleFbAppSetupBox = toggleFbAppSetupBox;
+
+    function copyFbRedirectUri() {
+        const input = document.getElementById('fb-oauth-redirect-url-display');
+        if (!input) return;
+        navigator.clipboard?.writeText(input.value).then(() => {
+            toast('Redirect URI copied!', 'success');
+        }).catch(() => {
+            input.select();
+            document.execCommand('copy');
+            toast('Redirect URI copied!', 'success');
+        });
+    }
+    window.copyFbRedirectUri = copyFbRedirectUri;
+
+    async function saveMetaAppConfigAndLogin() {
+        const appId = (document.getElementById('fb-setup-app-id')?.value || '').trim();
+        const appSecret = (document.getElementById('fb-setup-app-secret')?.value || '').trim();
+        if (!/^\d{6,30}$/.test(appId)) {
+            toast('Please enter a valid numeric Facebook App ID.', 'warning');
+            return;
+        }
+        try {
+            const res = await apiFetch('/api/ads?action=save-app-config', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    company_id: getActiveCompanyId(),
+                    meta_app_id: appId,
+                    meta_app_secret: appSecret || undefined
+                })
+            });
+            const data = await res.json();
+            if (!data.success) {
+                toast(data.error || 'Failed to save Facebook App ID', 'error');
+                return;
+            }
+            if (!adsAssets) adsAssets = {};
+            adsAssets.meta_app_id = data.meta_app_id;
+            adsAssets.has_meta_oauth = true;
+            adsAssets.has_app_secret = Boolean(data.has_app_secret);
+            adsAssets.fb_oauth_mode = data.fb_oauth_mode || 'token';
+            toggleFbAppSetupBox(false);
+            toast('Facebook App ID saved! Opening Facebook Login...', 'success');
+            triggerFacebookOAuth();
+        } catch (err) {
+            toast('Error saving Meta App ID: ' + err.message, 'error');
+        }
+    }
+    window.saveMetaAppConfigAndLogin = saveMetaAppConfigAndLogin;
+
+    function triggerFacebookOAuth(opts = {}) {
         const appId = adsAssets?.meta_app_id;
         if (!appId) {
-            const details = document.getElementById('fb-manual-token-details');
-            if (details) details.open = true;
-            toast('Meta App ID is not configured for popup OAuth on this domain. Use your Active WABA account above or paste a Meta Access Token below.', 'info');
+            toggleFbAppSetupBox(true);
+            toast('Enter your Facebook App ID below once to enable direct Facebook Login.', 'info');
             return;
         }
 
-        const redirectUri = `${window.location.origin}/index.html`;
-        const scopes = 'pages_show_list,pages_manage_ads,ads_management,whatsapp_business_management,business_management';
-        const oauthUrl = `https://www.facebook.com/v20.0/dialog/oauth?client_id=${encodeURIComponent(appId)}&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=token&scope=${encodeURIComponent(scopes)}`;
+        const errBox = document.getElementById('fb-oauth-error-box');
+        if (errBox) errBox.style.display = 'none';
 
-        const popup = window.open(oauthUrl, 'inspenox_fb_oauth', 'width=600,height=700,scrollbars=yes');
+        const redirectUri = `${window.location.origin}/fb-callback.html`;
+        const scopes = opts.basicScopesOnly
+            ? 'public_profile,pages_show_list,pages_read_engagement'
+            : 'public_profile,pages_show_list,pages_read_engagement,pages_manage_ads,ads_management,ads_read,business_management,whatsapp_business_management';
+        const responseType = (adsAssets?.fb_oauth_mode === 'code' && adsAssets?.has_app_secret) ? 'code' : 'token';
+
+        let oauthUrl = `https://www.facebook.com/v20.0/dialog/oauth?client_id=${encodeURIComponent(appId)}&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=${responseType}&scope=${encodeURIComponent(scopes)}`;
+        if (opts.reauth) {
+            oauthUrl += '&auth_type=reauthenticate';
+        }
+
+        const popup = window.open(oauthUrl, 'inspenox_fb_oauth', 'width=620,height=720,scrollbars=yes');
         if (!popup) {
-            toast('Popup blocked by browser. Please allow popups and try again.', 'warning');
+            toast('Popup blocked by browser. Redirecting to Facebook Login in this tab...', 'info');
+            window.location.href = oauthUrl;
             return;
         }
+
+        let handled = false;
+        const cleanup = () => {
+            clearInterval(timer);
+            window.removeEventListener('message', onMsg);
+        };
+
+        const processPayload = async (payload) => {
+            if (handled || !payload) return;
+            handled = true;
+            cleanup();
+            if (payload.error) {
+                showFbOAuthError(payload.error_description || payload.error);
+                return;
+            }
+            if (payload.code) {
+                await exchangeFbOAuthCode(payload.code, payload.redirect_uri || redirectUri);
+            } else if (payload.access_token) {
+                await handleVerifiedFbToken(payload.access_token);
+            }
+        };
+
+        const onMsg = async (event) => {
+            if (event.origin !== window.location.origin) return;
+            if (event.data && event.data.type === 'INSPENOX_FB_OAUTH') {
+                await processPayload(event.data);
+            }
+        };
+        window.addEventListener('message', onMsg);
 
         const timer = setInterval(async () => {
             try {
                 if (popup.closed) {
-                    clearInterval(timer);
+                    cleanup();
+                    // Check sessionStorage fallback in case postMessage missed
+                    const raw = sessionStorage.getItem('inspenox_fb_oauth_payload');
+                    if (raw) {
+                        sessionStorage.removeItem('inspenox_fb_oauth_payload');
+                        await processPayload(JSON.parse(raw));
+                    }
                     return;
                 }
-                if (popup.location.origin === window.location.origin && popup.location.hash.includes('access_token=')) {
-                    const params = new URLSearchParams(popup.location.hash.replace(/^#/, ''));
-                    const token = params.get('access_token');
-                    popup.close();
-                    clearInterval(timer);
-                    if (token) {
-                        await handleVerifiedFbToken(token);
+                if (popup.location.origin === window.location.origin && popup.location.pathname.includes('fb-callback')) {
+                    const hash = new URLSearchParams((popup.location.hash || '').replace(/^#/, ''));
+                    const query = new URLSearchParams(popup.location.search || '');
+                    const tok = hash.get('access_token') || query.get('access_token');
+                    const code = query.get('code');
+                    const err = query.get('error') || hash.get('error');
+                    const errDesc = query.get('error_description') || hash.get('error_description');
+                    if (tok || code || err) {
+                        popup.close();
+                        await processPayload({ access_token: tok, code, error: err, error_description: errDesc, redirect_uri: redirectUri });
                     }
                 }
             } catch (e) {
                 // Cross-origin until redirect returns to same origin
             }
-        }, 500);
+        }, 450);
     }
     window.triggerFacebookOAuth = triggerFacebookOAuth;
+
+    function showFbOAuthError(message) {
+        const errBox = document.getElementById('fb-oauth-error-box');
+        const errText = document.getElementById('fb-oauth-error-text');
+        if (errBox && errText) {
+            errText.innerHTML = `<b>Facebook Login Error:</b> ${escapeHTML(message)}<br><small style="color:var(--text-muted);">Make sure <code>${escapeHTML(window.location.origin)}/fb-callback.html</code> is added to Valid OAuth Redirect URIs in your Meta App settings.</small>`;
+            errBox.style.display = 'block';
+        }
+        toast(message, 'error');
+    }
+
+    async function exchangeFbOAuthCode(code, redirectUri) {
+        try {
+            const res = await apiFetch('/api/ads?action=fb-oauth-exchange', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ code, redirect_uri: redirectUri, company_id: getActiveCompanyId() })
+            });
+            const data = await res.json();
+            if (!data.success) {
+                showFbOAuthError(data.error || 'Facebook code exchange failed');
+                return;
+            }
+            applyDiscoveredFacebookAccount(data);
+        } catch (err) {
+            showFbOAuthError(err.message);
+        }
+    }
 
     async function connectViaManualFbToken() {
         const token = (document.getElementById('fb-manual-token-input')?.value || '').trim();
@@ -995,20 +1145,81 @@
                 toast(data.error || 'Could not verify Facebook token', 'error');
                 return;
             }
-            selectedFbUserToken = token;
-            if (Array.isArray(data.pages) && data.pages.length > 0) {
-                discoveredPages = data.pages;
-                selectedFbPage = data.pages[0];
-            }
-            if (Array.isArray(data.ad_accounts) && data.ad_accounts.length > 0) {
-                currentAdForm.ad_account_id = data.ad_accounts[0].id;
-            }
-            renderFbPagesRadioList();
-            toast(`Connected as ${data.fb_user?.name || 'Facebook User'}! Select your Page below.`, 'success');
+            applyDiscoveredFacebookAccount(data);
         } catch (err) {
             toast('Token verification error: ' + err.message, 'error');
         }
     }
+
+    function applyDiscoveredFacebookAccount(data) {
+        selectedFbUserToken = data.access_token || selectedFbUserToken;
+        selectedFbUser = data.fb_user || null;
+        if (Array.isArray(data.pages) && data.pages.length > 0) {
+            discoveredPages = data.pages;
+            selectedFbPage = data.pages[0];
+        } else {
+            discoveredPages = [];
+            toast('Logged in, but no Facebook Pages were found on this account (or Pages permission was skipped).', 'warning');
+        }
+        if (Array.isArray(data.ad_accounts) && data.ad_accounts.length > 0) {
+            discoveredAdAccounts = data.ad_accounts;
+            currentAdForm.ad_account_id = data.ad_accounts[0].id;
+        }
+        if (Array.isArray(data.waba_numbers) && data.waba_numbers.length > 0) {
+            discoveredWabaNumbers = data.waba_numbers;
+        }
+        renderFbLoggedInBanner();
+        renderFbPagesRadioList();
+        renderModalAdAccounts();
+        if (discoveredPages.length > 0) {
+            toast(`Logged in as ${selectedFbUser?.name || 'Facebook User'}! Select your Page below.`, 'success');
+        }
+    }
+
+    function renderFbLoggedInBanner() {
+        const banner = document.getElementById('fb-logged-in-banner');
+        const avatar = document.getElementById('fb-logged-in-avatar');
+        const nameEl = document.getElementById('fb-logged-in-name');
+        if (!banner) return;
+        if (selectedFbUser) {
+            banner.style.display = 'flex';
+            if (nameEl) nameEl.textContent = `Logged in as ${selectedFbUser.name}`;
+            if (avatar) {
+                if (selectedFbUser.picture_url) {
+                    avatar.src = selectedFbUser.picture_url;
+                    avatar.style.display = 'block';
+                } else {
+                    avatar.style.display = 'none';
+                }
+            }
+        } else {
+            banner.style.display = 'none';
+        }
+    }
+
+    function renderModalAdAccounts() {
+        const wrap = document.getElementById('fb-ad-account-picker-wrap');
+        const select = document.getElementById('fb-modal-ad-account-select');
+        if (!wrap || !select) return;
+        const list = (discoveredAdAccounts && discoveredAdAccounts.length > 0)
+            ? discoveredAdAccounts
+            : (adsAssets?.ad_accounts || []).filter(a => a.id && a.id !== 'act_default');
+        if (list.length === 0) {
+            wrap.style.display = 'none';
+            return;
+        }
+        wrap.style.display = 'block';
+        select.innerHTML = list.map(a => `
+            <option value="${escapeHTML(a.id)}" ${currentAdForm.ad_account_id === a.id ? 'selected' : ''}>
+                ${escapeHTML(a.name)} (${escapeHTML(a.currency || 'INR')})
+            </option>
+        `).join('');
+    }
+
+    function onModalAdAccountChange(adAccountId) {
+        currentAdForm.ad_account_id = adAccountId;
+    }
+    window.onModalAdAccountChange = onModalAdAccountChange;
 
     function renderFbPagesRadioList() {
         const listEl = document.getElementById('fb-pages-radio-list');
@@ -1018,13 +1229,18 @@
             listEl.innerHTML = `<div style="text-align:center; padding:1rem; font-size:0.8rem; color:var(--text-muted);">Click "Continue with Facebook" above to load your Facebook Pages.</div>`;
             return;
         }
-        if (!selectedFbPage) selectedFbPage = pages[0];
+        if (!selectedFbPage || !pages.some(p => String(p.id) === String(selectedFbPage.id))) {
+            selectedFbPage = pages[0];
+        }
         listEl.innerHTML = pages.map(p => {
             const isSel = selectedFbPage && String(selectedFbPage.id) === String(p.id);
+            const avatarHtml = p.picture_url
+                ? `<img src="${escapeHTML(p.picture_url)}" alt="${escapeHTML(p.name)}" style="width:36px; height:36px; border-radius:8px; object-fit:cover; flex-shrink:0;" />`
+                : `<div class="smart-fb-page-avatar" style="width:36px; height:36px; font-size:1rem;">${escapeHTML((p.name || 'P').charAt(0).toUpperCase())}</div>`;
             return `
                 <div class="smart-page-option ${isSel ? 'selected' : ''}" onclick="selectFbPageFromModal('${escapeHTML(p.id)}')">
                     <input type="radio" name="fb-page-radio" ${isSel ? 'checked' : ''} style="accent-color:var(--primary);" />
-                    <div class="smart-fb-page-avatar" style="width:36px; height:36px; font-size:1rem;">${escapeHTML((p.name || 'P').charAt(0).toUpperCase())}</div>
+                    ${avatarHtml}
                     <div style="min-width:0; flex:1;">
                         <div style="font-weight:700; font-size:0.88rem; color:var(--text-main);">${escapeHTML(p.name)}</div>
                         <div style="font-size:0.74rem; color:var(--text-muted);">
@@ -1054,11 +1270,13 @@
         setText('wa-modal-page-name', pageName);
 
         const phoneInput = document.getElementById('wa-modal-phone-input');
-        const autoNum = adsAssets?.integration?.whatsapp_phone || adsAssets?.waba_numbers?.[0]?.display_phone_number || '';
+        const autoNum = discoveredWabaNumbers?.[0]?.display_phone_number ||
+            adsAssets?.integration?.whatsapp_phone ||
+            adsAssets?.waba_numbers?.[0]?.display_phone_number || '';
         if (phoneInput) phoneInput.value = autoNum;
 
         const badge = document.getElementById('wa-modal-waba-badge');
-        if (badge) badge.style.display = adsAssets?.waba_active ? 'inline-block' : 'none';
+        if (badge) badge.style.display = (adsAssets?.waba_active || (discoveredWabaNumbers && discoveredWabaNumbers.length > 0)) ? 'inline-block' : 'none';
 
         openSmartModal('wa-link-modal');
     }
@@ -1081,6 +1299,7 @@
                     page_name: page.name,
                     page_access_token: page.access_token || null,
                     user_access_token: selectedFbUserToken || null,
+                    fb_user_name: selectedFbUser?.name || null,
                     instagram_actor_id: page.instagram_actor_id || null,
                     instagram_username: page.instagram_username || null,
                     ad_account_id: currentAdForm.ad_account_id || adsAssets?.ad_accounts?.[0]?.id || null,
@@ -1401,7 +1620,7 @@
         });
     }
 
-    // Handle shareable integration deep-link (?connect_ads=1) or same-window OAuth redirect (#access_token=...)
+    // Handle shareable integration deep-link (?connect_ads=1) or same-window OAuth callback
     if (typeof window !== 'undefined') {
         setTimeout(async () => {
             try {
@@ -1410,7 +1629,21 @@
                     if (typeof window.switchView === 'function') window.switchView('ads');
                     switchAdTab('integrations');
                 }
-                if (window.location.hash && window.location.hash.includes('access_token=')) {
+                const storedPayloadRaw = sessionStorage.getItem('inspenox_fb_oauth_payload');
+                if (storedPayloadRaw) {
+                    sessionStorage.removeItem('inspenox_fb_oauth_payload');
+                    const payload = JSON.parse(storedPayloadRaw);
+                    if (typeof window.switchView === 'function') window.switchView('ads');
+                    switchAdTab('integrations');
+                    openSmartModal('fb-connect-modal');
+                    if (payload.error) {
+                        showFbOAuthError(payload.error_description || payload.error);
+                    } else if (payload.code) {
+                        await exchangeFbOAuthCode(payload.code, payload.redirect_uri || `${window.location.origin}/fb-callback.html`);
+                    } else if (payload.access_token) {
+                        await handleVerifiedFbToken(payload.access_token);
+                    }
+                } else if (window.location.hash && window.location.hash.includes('access_token=')) {
                     const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
                     const tok = hashParams.get('access_token');
                     if (tok) {
@@ -1421,6 +1654,6 @@
                     }
                 }
             } catch (e) {}
-        }, 250);
+        }, 300);
     }
 })();
