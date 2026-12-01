@@ -757,167 +757,568 @@
 
             <!-- Meta Ads Manager View -->
             <section id="view-ads" class="view">
-                <div class="page-header">
-                    <div>
-                        <div style="display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.25rem;">
-                            <h1 style="margin: 0;">Meta Ads Manager</h1>
-                            <span class="badge"
-                                style="background: rgba(16,185,129,0.15); color: #10b981; font-weight: 700; font-size: 0.72rem; padding: 3px 8px; border-radius: 12px;">Click-to-WhatsApp
-                                & Lead Gen</span>
+                <div class="smart-ads-topbar">
+                    <div class="smart-ads-title-wrap">
+                        <div>
+                            <div style="display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap;">
+                                <h1 style="margin: 0; font-size: 1.5rem;">Meta Ads</h1>
+                                <span id="smart-ads-connection-badge" class="smart-ads-status-pill"
+                                    onclick="switchAdTab('integrations')" title="Manage Facebook & WhatsApp Connection">
+                                    ⏳ Checking WABA & Facebook...
+                                </span>
+                            </div>
+                            <p class="subtitle" style="margin-top: 2px;">Launch Facebook & Instagram Click-to-WhatsApp ads in 3 simple steps — auto-linked to your active WABA.</p>
                         </div>
-                        <p class="subtitle">Run high-converting Facebook & Instagram ads with direct WhatsApp
-                            redirection, 0% platform fees, and closed-loop ROAS.</p>
                     </div>
-                    <div class="header-actions"
-                        style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
-                        <button class="btn secondary" onclick="loadAds()" style="gap: 6px;">
-                            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor"
-                                stroke-width="2">
+                    <div class="header-actions" style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+                        <button type="button" class="btn secondary sm" onclick="loadAds()">
+                            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2">
                                 <polyline points="23 4 23 10 17 10"></polyline>
                                 <polyline points="1 20 1 14 7 14"></polyline>
                                 <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
                             </svg>
                             <span>Refresh</span>
                         </button>
-                        <a href="https://adsmanager.facebook.com" target="_blank" rel="noopener noreferrer"
-                            class="btn secondary" style="gap: 6px; text-decoration: none;">
-                            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor"
-                                stroke-width="2">
-                                <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
-                                <polyline points="15 3 21 3 21 9"></polyline>
-                                <line x1="10" y1="14" x2="21" y2="3"></line>
-                            </svg>
-                            <span>Meta Ads Manager ↗</span>
-                        </a>
-                        <button class="btn primary" onclick="openCreateAdModal()"
-                            style="font-weight: 700; gap: 6px; box-shadow: 0 4px 14px rgba(16, 185, 129, 0.3);">
-                            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor"
-                                stroke-width="2">
-                                <line x1="12" y1="5" x2="12" y2="19"></line>
-                                <line x1="5" y1="12" x2="19" y2="12"></line>
-                            </svg>
-                            <span>Create Ad</span>
+                        <button type="button" class="btn primary sm" onclick="openCreateAdModal()">
+                            <span>+ Create Ad</span>
                         </button>
                     </div>
                 </div>
 
-                <!-- Direct Meta Billing Status Banner -->
-                <div id="ads-billing-status-banner"
-                    style="background: var(--bg-card); border: 1px solid var(--border); border-left: 4px solid #10b981; border-radius: var(--radius); padding: 0.85rem 1.25rem; margin-bottom: 1.5rem;">
-                    <!-- Populated dynamically -->
+                <!-- 3 Clean Navigation Sub-Tabs -->
+                <div class="smart-ads-tabs" id="ads-tab-nav">
+                    <button type="button" id="ads-tab-btn-dashboard" class="smart-ads-tab active" onclick="switchAdTab('dashboard')">
+                        Ads Dashboard
+                    </button>
+                    <button type="button" id="ads-tab-btn-create" class="smart-ads-tab" onclick="switchAdTab('create')">
+                        Create Ad
+                    </button>
+                    <button type="button" id="ads-tab-btn-integrations" class="smart-ads-tab" onclick="switchAdTab('integrations')">
+                        Integrations
+                    </button>
                 </div>
 
-                <!-- Executive KPIs Grid -->
-                <div class="ad-kpi-grid">
-                    <div class="ad-kpi-card">
-                        <div class="ad-kpi-header">
-                            <span class="ad-kpi-title">Total Ad Spend</span>
-                            <div class="ad-kpi-icon" style="background: rgba(16, 185, 129, 0.12); color: #10b981;">💳
+                <!-- ========================================================= -->
+                <!-- TAB 1: ADS DASHBOARD -->
+                <!-- ========================================================= -->
+                <div id="ads-panel-dashboard" class="smart-ads-panel active">
+                    <!-- Dynamic Auto-WABA / Facebook Connection Banner -->
+                    <div id="ads-auto-status-banner" class="smart-ads-status-banner"></div>
+
+                    <!-- Hero Banner ("Want more Customers?" + 3-Step Visual Guide) -->
+                    <div id="ads-hero-banner" class="smart-ads-hero">
+                        <div class="smart-ads-hero-left">
+                            <h2>Want more Customers?</h2>
+                            <p>Get Leads on WhatsApp with Meta Ads. No Ad Experience Needed — We'll Handle Everything for You.</p>
+                            <div class="smart-ads-hero-checks">
+                                <span>&#10004; Reach more customers</span>
+                                <span>&#10004; Make more profits</span>
                             </div>
+                            <button type="button" id="ads-hero-cta" class="smart-ads-hero-btn" onclick="openCreateAdModal()">
+                                Create My First Ad Now
+                            </button>
                         </div>
-                        <div id="ad-metric-spend" class="ad-kpi-value">₹0.00</div>
-                        <div class="ad-kpi-footer">
-                            <span style="color: #10b981; font-weight: 800;">●</span> Direct Meta billing (Card/UPI)
+                        <div class="smart-ads-hero-steps">
+                            <div class="smart-ads-mini-step active">
+                                <span class="mini-num">1</span>
+                                <span class="mini-text">Select Package &amp; Upload Image</span>
+                            </div>
+                            <div class="smart-ads-mini-step">
+                                <span class="mini-num">2</span>
+                                <span class="mini-text">Select Customer Locations</span>
+                            </div>
+                            <div class="smart-ads-mini-step">
+                                <span class="mini-num">3</span>
+                                <span class="mini-text">Publish your Ad 🎉</span>
+                            </div>
                         </div>
                     </div>
-                    <div class="ad-kpi-card">
-                        <div class="ad-kpi-header">
-                            <span class="ad-kpi-title">Link Clicks & Reach</span>
-                            <div class="ad-kpi-icon" style="background: rgba(59, 130, 246, 0.12); color: #3b82f6;">🖱️
-                            </div>
+
+                    <!-- Account Overview (4 Clean KPI Cards) -->
+                    <div class="smart-ads-section-header">
+                        <h3>Account Overview</h3>
+                        <span class="smart-ads-zero-fee-tag">Direct Meta Billing &bull; 0% Platform Commission</span>
+                    </div>
+                    <div class="smart-ads-overview-grid">
+                        <div class="smart-ads-kpi-card">
+                            <div class="smart-ads-kpi-label">Campaigns <span title="Total Smart Ad campaigns created">&#9432;</span></div>
+                            <div id="ad-metric-campaigns" class="smart-ads-kpi-val">0</div>
                         </div>
-                        <div id="ad-metric-clicks" class="ad-kpi-value" style="color: #3b82f6;">0 clicks</div>
-                        <div class="ad-kpi-footer">
-                            <span style="color: #3b82f6; font-weight: 800;">●</span> Facebook & Instagram traffic
+                        <div class="smart-ads-kpi-card">
+                            <div class="smart-ads-kpi-label">Ad Views <span title="Total impressions on Facebook & Instagram">&#9432;</span></div>
+                            <div id="ad-metric-views" class="smart-ads-kpi-val">0</div>
+                        </div>
+                        <div class="smart-ads-kpi-card">
+                            <div class="smart-ads-kpi-label">Ad Clicks <span title="Total link & WhatsApp CTA clicks">&#9432;</span></div>
+                            <div id="ad-metric-clicks" class="smart-ads-kpi-val">0</div>
+                        </div>
+                        <div class="smart-ads-kpi-card">
+                            <div class="smart-ads-kpi-label">Ad Spends <span title="Direct Meta spend in INR">&#9432;</span></div>
+                            <div id="ad-metric-spend" class="smart-ads-kpi-val">₹0</div>
                         </div>
                     </div>
-                    <div class="ad-kpi-card">
-                        <div class="ad-kpi-header">
-                            <span class="ad-kpi-title">Inbound Leads (WhatsApp)</span>
-                            <div class="ad-kpi-icon" style="background: rgba(16, 185, 129, 0.12); color: #10b981;">💬
-                            </div>
-                        </div>
-                        <div id="ad-metric-leads" class="ad-kpi-value" style="color: #10b981;">0 leads</div>
-                        <div class="ad-kpi-footer">
-                            <span style="color: #10b981; font-weight: 800;">●</span> Landed directly in Live Inbox
-                        </div>
+
+                    <!-- Secondary Closed-Loop WhatsApp & ROAS Strip -->
+                    <div class="smart-ads-roas-strip">
+                        <div><span>💬 WhatsApp Leads:</span> <strong id="ad-metric-leads">0 leads</strong></div>
+                        <div><span>🎯 Sales Converted:</span> <strong id="ad-metric-converted">0 (0.0%)</strong></div>
+                        <div><span>📈 Return on Ad Spend:</span> <strong id="ad-metric-roas">0.0x ROAS</strong></div>
                     </div>
-                    <div class="ad-kpi-card">
-                        <div class="ad-kpi-header">
-                            <span class="ad-kpi-title">Sales Converted</span>
-                            <div class="ad-kpi-icon" style="background: rgba(139, 92, 246, 0.12); color: #8b5cf6;">🎯
+
+                    <!-- Recent Ads / How Ads Report Will Look -->
+                    <div id="ads-recent-section" style="margin-top: 1.5rem;">
+                        <div class="smart-ads-section-header" style="margin-bottom: 0.85rem;">
+                            <h3 id="ads-recent-title">How ads report will look</h3>
+                            <div id="ads-filter-bar" style="display: none; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+                                <input type="text" id="ads-search-input" placeholder="Search ads..." oninput="filterAdsTable()"
+                                    style="padding: 0.4rem 0.75rem; border-radius: 8px; background: var(--bg-surface); border: 1px solid var(--border); color: var(--text-main); font-size: 0.8rem;" />
+                                <select id="ads-status-filter" onchange="filterAdsTable()"
+                                    style="padding: 0.4rem 0.75rem; border-radius: 8px; background: var(--bg-surface); border: 1px solid var(--border); color: var(--text-main); font-size: 0.8rem;">
+                                    <option value="ALL">All Status</option>
+                                    <option value="ACTIVE">Running</option>
+                                    <option value="PAUSED">Paused</option>
+                                </select>
                             </div>
                         </div>
-                        <div id="ad-metric-converted" class="ad-kpi-value" style="color: #8b5cf6;">0 (0.0%)</div>
-                        <div class="ad-kpi-footer">
-                            <span style="color: #8b5cf6; font-weight: 800;">●</span> Deals marked Converted
-                        </div>
-                    </div>
-                    <div class="ad-kpi-card">
-                        <div class="ad-kpi-header">
-                            <span class="ad-kpi-title">Return on Ad Spend</span>
-                            <div class="ad-kpi-icon" style="background: rgba(234, 179, 8, 0.12); color: #eab308;">📈
-                            </div>
-                        </div>
-                        <div id="ad-metric-roas" class="ad-kpi-value" style="color: #eab308;">0.0x ROAS</div>
-                        <div class="ad-kpi-footer">
-                            <span style="color: #eab308; font-weight: 800;">●</span> Total Revenue / Ad Spend ratio
+                        <div id="ads-cards-grid" class="smart-ads-recent-grid">
+                            <!-- Populated dynamically by adsController.js -->
                         </div>
                     </div>
                 </div>
 
-                <!-- Campaigns List Section -->
-                <div class="content-card"
-                    style="padding: 1.5rem; border-radius: 12px; background: var(--bg-card); border: 1px solid var(--border);">
-                    <div
-                        style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 1rem; margin-bottom: 1.25rem;">
-                        <div style="display: flex; align-items: center; gap: 0.75rem; flex: 1; flex-wrap: wrap;">
-                            <div class="search-box" style="flex: 1; min-width: 240px; max-width: 360px;">
-                                <input type="text" id="ads-search-input" placeholder="Search campaigns by name or ID..."
-                                    oninput="filterAdsTable()"
-                                    style="width: 100%; padding: 0.55rem 0.85rem; border-radius: 8px; background: var(--bg-surface); border: 1px solid var(--border); color: var(--text-main); font-size: 0.85rem;" />
+                <!-- ========================================================= -->
+                <!-- TAB 2: CREATE AD (3-STEP WIZARD: 01 - 02 - 03) -->
+                <!-- ========================================================= -->
+                <div id="ads-panel-create" class="smart-ads-panel" style="display: none;">
+                    <!-- Wizard Header & Stepper -->
+                    <div class="smart-ads-wizard-header">
+                        <h2 id="wizard-step-title" style="margin: 0; font-size: 1.15rem;">Select Ads Package</h2>
+                        <div style="display: flex; align-items: center; gap: 1rem; flex-wrap: wrap;">
+                            <div class="smart-ads-stepper">
+                                <button type="button" id="wizard-step-num-1" class="smart-step-circle active" onclick="setAdStep(1)">01</button>
+                                <span class="smart-step-line" id="wizard-step-line-1"></span>
+                                <button type="button" id="wizard-step-num-2" class="smart-step-circle" onclick="setAdStep(2)">02</button>
+                                <span class="smart-step-line" id="wizard-step-line-2"></span>
+                                <button type="button" id="wizard-step-num-3" class="smart-step-circle" onclick="setAdStep(3)">03</button>
                             </div>
-                            <select id="ads-status-filter" onchange="filterAdsTable()"
-                                style="padding: 0.55rem 0.85rem; border-radius: 8px; background: var(--bg-surface); border: 1px solid var(--border); color: var(--text-main); font-size: 0.82rem; font-weight: 600; cursor: pointer;">
-                                <option value="ALL">All Status</option>
-                                <option value="ACTIVE">🟢 Active</option>
-                                <option value="PAUSED">⏸ Paused</option>
-                            </select>
-                            <select id="ads-dest-filter" onchange="filterAdsTable()"
-                                style="padding: 0.55rem 0.85rem; border-radius: 8px; background: var(--bg-surface); border: 1px solid var(--border); color: var(--text-main); font-size: 0.82rem; font-weight: 600; cursor: pointer;">
-                                <option value="ALL">All Destinations</option>
-                                <option value="WHATSAPP">💬 WhatsApp (CTWA)</option>
-                                <option value="INSTAGRAM_DIRECT">📸 Instagram DM</option>
-                                <option value="MESSENGER">🔵 Messenger</option>
-                                <option value="INSTANT_FORM">📋 Lead Form</option>
-                                <option value="WEBSITE">🌐 Website</option>
-                            </select>
+                            <button type="button" class="btn secondary sm" onclick="openAdsHelpModal()" style="border-radius: 999px; gap: 5px;">
+                                <span>📞</span>
+                                <span>Help</span>
+                            </button>
                         </div>
                     </div>
 
-                    <div class="table-responsive" style="overflow-x: auto;">
-                        <table class="ad-data-table">
-                            <thead>
-                                <tr>
-                                    <th style="min-width: 220px;">Campaign & Creative</th>
-                                    <th style="min-width: 140px;">Destination</th>
-                                    <th style="min-width: 130px;">Budget & Spend</th>
-                                    <th style="min-width: 110px;">Clicks / CPC</th>
-                                    <th style="min-width: 120px;">Inbound Leads</th>
-                                    <th style="min-width: 120px;">Sales Converted</th>
-                                    <th style="min-width: 110px;">ROAS</th>
-                                    <th style="min-width: 90px; text-align: right;">Action</th>
-                                </tr>
-                            </thead>
-                            <tbody id="ads-table-body">
-                                <!-- Populated dynamically by adsController -->
-                            </tbody>
-                        </table>
+                    <!-- Auto-Resolved Facebook & WABA Connection Strip -->
+                    <div id="wizard-linked-strip" class="smart-ads-linked-strip">
+                        <!-- Populated dynamically: shows active FB Page & WABA WhatsApp number -->
+                    </div>
+
+                    <!-- STEP 01: SELECT ADS PACKAGE -->
+                    <div id="wizard-step-1" class="smart-ads-step-body">
+                        <div class="smart-ads-two-col">
+                            <!-- Left: 3 Package Cards + Campaign Name -->
+                            <div>
+                                <div class="smart-ads-packages-grid">
+                                    <div id="pkg-card-starter" class="smart-package-card" onclick="selectAdPackage('starter')">
+                                        <div class="pkg-name">Starter</div>
+                                        <div class="pkg-price">₹2,999</div>
+                                        <button type="button" class="pkg-choose-btn">Choose Plan</button>
+                                        <div class="pkg-meta-row"><span>Duration</span><strong>7 Days</strong></div>
+                                        <div class="pkg-platforms">
+                                            <div class="pkg-sublabel">Platforms Covered</div>
+                                            <div class="pkg-plat-icons"><span>📘 Facebook</span> <span>📸 Instagram</span></div>
+                                        </div>
+                                        <div class="pkg-est">
+                                            <div class="pkg-sublabel">Estimated Result</div>
+                                            <div class="pkg-est-nums"><span>👁 30K <small>VIEWS</small></span> <span>📈 49-130 <small>LEADS</small></span></div>
+                                        </div>
+                                    </div>
+
+                                    <div id="pkg-card-growth" class="smart-package-card selected" onclick="selectAdPackage('growth')">
+                                        <div class="pkg-recommended-badge">Recommended</div>
+                                        <div class="pkg-name">Growth</div>
+                                        <div class="pkg-price">₹6,999</div>
+                                        <button type="button" class="pkg-choose-btn">Selected</button>
+                                        <div class="pkg-meta-row"><span>Duration</span><strong>17 Days</strong></div>
+                                        <div class="pkg-platforms">
+                                            <div class="pkg-sublabel">Platforms Covered</div>
+                                            <div class="pkg-plat-icons"><span>📘 Facebook</span> <span>📸 Instagram</span></div>
+                                        </div>
+                                        <div class="pkg-est">
+                                            <div class="pkg-sublabel">Estimated Result</div>
+                                            <div class="pkg-est-nums"><span>👁 70K <small>VIEWS</small></span> <span>📈 114-304 <small>LEADS</small></span></div>
+                                        </div>
+                                    </div>
+
+                                    <div id="pkg-card-pro" class="smart-package-card" onclick="selectAdPackage('pro')">
+                                        <div class="pkg-name">Pro</div>
+                                        <div class="pkg-price">₹11,999</div>
+                                        <button type="button" class="pkg-choose-btn">Choose Plan</button>
+                                        <div class="pkg-meta-row"><span>Duration</span><strong>30 Days</strong></div>
+                                        <div class="pkg-platforms">
+                                            <div class="pkg-sublabel">Platforms Covered</div>
+                                            <div class="pkg-plat-icons"><span>📘 Facebook</span> <span>📸 Instagram</span></div>
+                                        </div>
+                                        <div class="pkg-est">
+                                            <div class="pkg-sublabel">Estimated Result</div>
+                                            <div class="pkg-est-nums"><span>👁 120K <small>VIEWS</small></span> <span>📈 196-520 <small>LEADS</small></span></div>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <!-- Optional Campaign Name & Custom Budget Row -->
+                                <div class="smart-ads-inline-options">
+                                    <div style="flex: 1; min-width: 200px;">
+                                        <label for="ad-form-name">Campaign Name (Optional)</label>
+                                        <input type="text" id="ad-form-name" placeholder="e.g. Festive Offer - WhatsApp Leads" />
+                                    </div>
+                                    <div style="width: 190px;">
+                                        <label for="ad-form-budget">Custom Daily Budget (₹)</label>
+                                        <input type="number" id="ad-form-budget" min="100" step="50" value="412" oninput="onCustomDailyBudgetInput(this.value)" />
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- Right: Get New Customers + Package Includes -->
+                            <div class="smart-ads-side-col">
+                                <div class="smart-ads-promo-card">
+                                    <div style="display: flex; align-items: center; gap: 0.75rem;">
+                                        <div>
+                                            <h4 style="margin: 0 0 4px 0;">Get New Customers</h4>
+                                            <p style="margin: 0; font-size: 0.78rem; color: var(--text-muted); line-height: 1.4;">
+                                                Reach millions of buyers on Facebook &amp; Instagram and get them directly on WhatsApp to convert.
+                                            </p>
+                                        </div>
+                                        <div class="promo-wa-badge">💬</div>
+                                    </div>
+                                </div>
+
+                                <div class="smart-ads-includes-box">
+                                    <h4 style="margin: 0 0 0.75rem 0; font-size: 0.92rem;">Package includes</h4>
+                                    <div class="smart-ads-includes-grid">
+                                        <div class="include-item">
+                                            <div class="include-icon">🎨</div>
+                                            <div class="include-title">Designing</div>
+                                            <div class="include-desc">Support for ad-ready visuals &amp; creative preview.</div>
+                                        </div>
+                                        <div class="include-item">
+                                            <div class="include-icon">✍️</div>
+                                            <div class="include-title">Content Writing</div>
+                                            <div class="include-desc">High-converting caption &amp; WhatsApp icebreaker copy.</div>
+                                        </div>
+                                        <div class="include-item">
+                                            <div class="include-icon">📊</div>
+                                            <div class="include-title">Live Insights</div>
+                                            <div class="include-desc">Track views, clicks, leads &amp; ROAS in real time.</div>
+                                        </div>
+                                        <div class="include-item">
+                                            <div class="include-icon">🎯</div>
+                                            <div class="include-title">Smart Targeting</div>
+                                            <div class="include-desc">Auto-optimized placement across FB &amp; IG feeds.</div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- STEP 02: SELECT MEDIA -->
+                    <div id="wizard-step-2" class="smart-ads-step-body" style="display: none;">
+                        <div class="smart-ads-two-col">
+                            <!-- Left: Request Custom Design OR Upload File -->
+                            <div>
+                                <div class="smart-ads-media-choices">
+                                    <div id="ad-custom-design-card" class="smart-media-dropcard" onclick="toggleCustomDesign()">
+                                        <div class="dropcard-icon">✏️</div>
+                                        <div class="dropcard-desc">Get customised ad image from Designers</div>
+                                        <button type="button" class="smart-btn-primary-sm" id="btn-request-custom-design">Request Custom Design</button>
+                                        <div class="dropcard-hint">Let our team create ad-ready visuals tailored for your campaign.</div>
+                                    </div>
+
+                                    <div class="smart-media-dropcard" onclick="document.getElementById('ad-media-file-input')?.click()">
+                                        <div class="dropcard-icon">⬆️</div>
+                                        <div class="dropcard-desc">Upload from your computer or mobile gallery</div>
+                                        <button type="button" class="smart-btn-primary-sm">Upload File</button>
+                                        <div class="dropcard-hint">
+                                            Recommended Dimensions: 1080&times;1080 px<br>
+                                            Accepted Formats: JPG, PNG, MP4 &bull; Max Size: 20 MB
+                                        </div>
+                                        <input type="file" id="ad-media-file-input" accept="image/jpeg,image/png,image/webp,video/mp4"
+                                            style="display: none;" onchange="handleAdMediaUpload(event)" />
+                                    </div>
+                                </div>
+
+                                <div style="display: flex; align-items: center; justify-content: space-between; margin-top: 0.75rem; flex-wrap: wrap; gap: 0.5rem;">
+                                    <button type="button" class="btn secondary sm" onclick="openAdMediaPickerModal()" style="font-size: 0.78rem;">
+                                        🖼️ Choose from Media Library
+                                    </button>
+                                    <span id="ad-upload-status-text" style="font-size: 0.76rem; color: var(--text-muted);"></span>
+                                </div>
+
+                                <!-- Custom Design Note (shown when Request Custom Design toggled) -->
+                                <div id="ad-custom-design-note-box" style="display: none; margin-top: 0.85rem; padding: 0.85rem; border-radius: 10px; background: var(--bg-surface); border: 1px solid var(--primary);">
+                                    <label for="ad-custom-design-notes" style="font-size: 0.78rem; font-weight: 700; display: block; margin-bottom: 0.35rem;">
+                                        Design Instructions (Optional)
+                                    </label>
+                                    <input type="text" id="ad-custom-design-notes" placeholder="e.g. Highlight 20% discount on summer collection with business phone number"
+                                        style="width: 100%; padding: 0.5rem 0.75rem; border-radius: 8px; background: var(--bg-card); border: 1px solid var(--border); color: var(--text-main); font-size: 0.82rem;" />
+                                </div>
+
+                                <!-- Live Uploaded Image / Video Preview -->
+                                <div id="ad-uploaded-preview-box" class="smart-media-preview-box" style="display: none;">
+                                    <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.5rem;">
+                                        <strong style="font-size: 0.82rem;">Selected Ad Creative</strong>
+                                        <button type="button" class="btn secondary sm" onclick="clearSelectedAdMedia()" style="font-size: 0.72rem; padding: 3px 8px;">Remove</button>
+                                    </div>
+                                    <div id="ad-uploaded-preview-inner"></div>
+                                </div>
+
+                                <!-- Optional Ad Caption & WhatsApp Welcome Message -->
+                                <div class="smart-ads-inline-options" style="margin-top: 1rem; flex-direction: column; gap: 0.75rem;">
+                                    <div>
+                                        <label for="ad-form-primary-text">Ad Caption (Pre-filled — edit if needed)</label>
+                                        <textarea id="ad-form-primary-text" rows="2"
+                                            style="width: 100%; padding: 0.5rem 0.75rem; border-radius: 8px; background: var(--bg-card); border: 1px solid var(--border); color: var(--text-main); font-size: 0.82rem; resize: vertical;">Get verified products &amp; instant support directly on WhatsApp. Tap below to message us now!</textarea>
+                                    </div>
+                                    <div>
+                                        <label for="ad-form-icebreaker">WhatsApp Pre-filled Message (When Customer Clicks Ad)</label>
+                                        <input type="text" id="ad-form-icebreaker"
+                                            value="Hi, I saw your ad on Facebook/Instagram and want to know more!" />
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- Right: Tips Card -->
+                            <div class="smart-ads-side-col">
+                                <div class="smart-ads-tips-card">
+                                    <h4>Tips</h4>
+                                    <ul>
+                                        <li>Ad image drives nearly 70% campaign success.</li>
+                                        <li>The first 3 seconds of creative decide whether users stop scrolling.</li>
+                                        <li>Eye-catching visuals and clear image text boost click-through and conversions.</li>
+                                    </ul>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- STEP 03: SET TARGET AUDIENCE & LOCATION -->
+                    <div id="wizard-step-3" class="smart-ads-step-body" style="display: none;">
+                        <div class="smart-ads-two-col">
+                            <!-- Left: Gender, Target Areas, Targeting Suggestions -->
+                            <div>
+                                <div class="smart-audience-block">
+                                    <label class="smart-field-label">Select Gender</label>
+                                    <div class="smart-gender-pills">
+                                        <button type="button" class="smart-gender-pill active" data-gender="ALL" onclick="selectAdGender('ALL')">All ⚥</button>
+                                        <button type="button" class="smart-gender-pill" data-gender="MALE" onclick="selectAdGender('MALE')">Male ♂</button>
+                                        <button type="button" class="smart-gender-pill" data-gender="FEMALE" onclick="selectAdGender('FEMALE')">Female ♀</button>
+                                    </div>
+                                </div>
+
+                                <div class="smart-audience-block">
+                                    <label class="smart-field-label">Target Areas <span style="font-weight: 400; font-style: italic; color: var(--text-muted);">(required)</span></label>
+                                    <p style="font-size: 0.78rem; color: var(--text-muted); margin: 0 0 0.65rem 0;">
+                                        Your ad will be shown in this area. It could be Local Area / City / State or PAN India.
+                                    </p>
+
+                                    <label class="smart-pan-india-box">
+                                        <span>Pan India</span>
+                                        <input type="checkbox" id="ad-pan-india-check" checked onchange="togglePanIndia(this.checked)" />
+                                    </label>
+
+                                    <div class="smart-or-divider"><span>Or</span></div>
+
+                                    <div class="smart-area-input-row">
+                                        <input type="text" id="ad-target-area-input" placeholder="Add Target Area (e.g. Hyderabad, Mumbai, Kakinada)"
+                                            onkeydown="if(event.key==='Enter'){event.preventDefault();addTargetArea();}" />
+                                        <button type="button" class="btn secondary sm" onclick="addTargetArea()">Add</button>
+                                    </div>
+
+                                    <div id="ad-target-areas-chips" class="smart-chips-row"></div>
+                                </div>
+
+                                <div class="smart-audience-block">
+                                    <label class="smart-field-label">Targeting Suggestions <span style="font-weight: 400; font-style: italic; color: var(--text-muted);">(Optional)</span></label>
+                                    <p style="font-size: 0.78rem; color: var(--text-muted); margin: 0 0 0.5rem 0;">
+                                        You can select or type which audience you want to show this ad to.
+                                    </p>
+                                    <input type="text" id="ad-targeting-suggestions-input"
+                                        placeholder="Businessmen / HNI / Parents / Food Lovers / Travelers / IT Professionals ..."
+                                        style="width: 100%; padding: 0.6rem 0.85rem; border-radius: 10px; background: var(--bg-surface); border: 1px solid var(--border); color: var(--text-main); font-size: 0.82rem;" />
+                                    <div class="smart-chips-row" style="margin-top: 0.5rem;">
+                                        <button type="button" class="smart-suggestion-chip" onclick="toggleTargetingSuggestion(this, 'Businessmen')">Businessmen</button>
+                                        <button type="button" class="smart-suggestion-chip" onclick="toggleTargetingSuggestion(this, 'HNI')">HNI</button>
+                                        <button type="button" class="smart-suggestion-chip" onclick="toggleTargetingSuggestion(this, 'Parents')">Parents</button>
+                                        <button type="button" class="smart-suggestion-chip" onclick="toggleTargetingSuggestion(this, 'Food Lovers')">Food Lovers</button>
+                                        <button type="button" class="smart-suggestion-chip" onclick="toggleTargetingSuggestion(this, 'Travelers')">Travelers</button>
+                                        <button type="button" class="smart-suggestion-chip" onclick="toggleTargetingSuggestion(this, 'IT Professionals')">IT Professionals</button>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- Right: Estimated Audience Size + Tips -->
+                            <div class="smart-ads-side-col">
+                                <div class="smart-ads-audience-card">
+                                    <div style="display: flex; align-items: center; gap: 0.75rem;">
+                                        <div class="audience-icon-badge">👥</div>
+                                        <div>
+                                            <div style="font-size: 0.78rem; color: var(--text-muted); font-weight: 600;">Estimated Audience Size &#9432;</div>
+                                            <div id="ad-estimated-audience-size" style="font-size: 1.15rem; font-weight: 800; color: var(--text-main); margin-top: 2px;">
+                                                60.6 Cr – 71.3 Cr
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div class="smart-ads-tips-card" style="margin-top: 1rem;">
+                                    <h4>Tips</h4>
+                                    <ul>
+                                        <li>Adding more locations can reduce lead cost by up to 40%.</li>
+                                        <li>AI helps optimise targeting based on past data.</li>
+                                        <li>Smart targeting can improve performance by 30–50%.</li>
+                                    </ul>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Sticky Wizard Footer -->
+                    <div class="smart-ads-wizard-footer">
+                        <button type="button" class="btn secondary" onclick="switchAdTab('dashboard')">Cancel</button>
+                        <div style="display: flex; gap: 0.65rem;">
+                            <button type="button" id="wizard-btn-prev" class="btn secondary" onclick="prevAdStep()" style="display: none;">
+                                Previous
+                            </button>
+                            <button type="button" id="wizard-btn-next" class="smart-btn-primary" onclick="nextAdStep()">
+                                Next
+                            </button>
+                            <button type="button" id="wizard-btn-launch" class="smart-btn-primary" onclick="publishAd()" style="display: none;">
+                                🚀 Launch Ad
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- ========================================================= -->
+                <!-- TAB 3: INTEGRATIONS (FACEBOOK PAGE + AUTO WABA LINK) -->
+                <!-- ========================================================= -->
+                <div id="ads-panel-integrations" class="smart-ads-panel" style="display: none;">
+                    <!-- Active WABA Automatic Detection Banner -->
+                    <div id="integrations-waba-banner" class="smart-ads-status-banner"></div>
+
+                    <!-- Connect Facebook Page Prompt Card (when not yet linked or switching) -->
+                    <div id="integrations-connect-card" class="smart-integrations-box">
+                        <div class="smart-info-alert">
+                            Please provide us with advertising rights for a Facebook page for which you want ads to run
+                        </div>
+
+                        <div style="margin-top: 1.25rem;">
+                            <div style="font-weight: 700; font-size: 0.9rem; margin-bottom: 0.65rem; color: var(--text-main);">Facebook Page</div>
+                            <button type="button" class="smart-fb-login-btn" onclick="startFacebookIntegrationFlow()">
+                                <span class="fb-f-badge">f</span>
+                                <span>Link your facebook page</span>
+                            </button>
+                            <div style="margin-top: 0.65rem;">
+                                <a href="javascript:void(0)" onclick="openShareIntegrationLinkModal()" class="smart-share-link-anchor">
+                                    Click here to use sharable Integration Link
+                                </a>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Connected Facebook + Active WABA + Instagram Summary Card -->
+                    <div id="integrations-connected-card" class="smart-integrations-box" style="display: none;">
+                        <div class="smart-connected-row">
+                            <div>
+                                <div style="font-size: 0.82rem; font-weight: 700; color: var(--text-muted); margin-bottom: 0.5rem;">Facebook Page</div>
+                                <div style="display: flex; align-items: center; gap: 0.85rem;">
+                                    <div id="int-fb-avatar" class="smart-fb-page-avatar">f</div>
+                                    <div>
+                                        <div id="int-fb-page-name" style="font-weight: 700; font-size: 0.95rem; color: var(--text-main);">Connected Business Page</div>
+                                        <div id="int-fb-source-badge" style="font-size: 0.78rem; font-weight: 700; color: #10b981;">Successful</div>
+                                    </div>
+                                </div>
+                            </div>
+                            <div style="display: flex; flex-direction: column; align-items: flex-end; gap: 0.35rem;">
+                                <a href="javascript:void(0)" onclick="startFacebookIntegrationFlow()" class="smart-action-link">Change</a>
+                                <a href="javascript:void(0)" onclick="removeFacebookIntegration()" class="smart-action-link muted">Remove</a>
+                            </div>
+                        </div>
+
+                        <hr style="border: none; border-top: 1px solid var(--border); margin: 1.25rem 0;" />
+
+                        <!-- Linked Business WhatsApp Number (Auto-populated from Active WABA) -->
+                        <div class="smart-connected-row">
+                            <div>
+                                <div style="font-size: 0.82rem; font-weight: 700; color: var(--text-muted); margin-bottom: 0.35rem;">Business WhatsApp Number</div>
+                                <div style="display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap;">
+                                    <span id="int-wa-phone-display" style="font-weight: 800; font-size: 1rem; color: var(--text-main);">Not linked yet</span>
+                                    <span id="int-wa-waba-pill" class="smart-waba-pill" style="display: none;">Active WABA Auto-Used</span>
+                                </div>
+                            </div>
+                            <button type="button" class="smart-btn-primary-sm" onclick="openWaLinkModal()">
+                                Connect / Update WhatsApp
+                            </button>
+                        </div>
+
+                        <hr style="border: none; border-top: 1px solid var(--border); margin: 1.25rem 0;" />
+
+                        <!-- Instagram Connection (Optional) -->
+                        <div>
+                            <div style="font-weight: 700; font-size: 0.9rem; color: var(--text-main);">Instagram Connection <span style="font-weight: 400; color: var(--text-muted);">(Optional)</span></div>
+                            <div id="int-ig-connected-badge" style="display: none; margin-top: 0.5rem; font-size: 0.85rem; color: #10b981; font-weight: 700;"></div>
+                            <div style="margin-top: 0.75rem;">
+                                <div style="font-size: 0.8rem; font-weight: 700; color: var(--text-main); margin-bottom: 0.45rem;">Connect Facebook &amp; Instagram</div>
+                                <ul class="smart-ig-guide-list">
+                                    <li>Open Facebook app and go to menu &rarr; <b>Pages</b></li>
+                                    <li>Open your Page &rarr; <b>Settings</b> &rarr; <b>Instagram</b></li>
+                                    <li>Click <b>Connect Account</b> and log in with your Instagram credentials</li>
+                                    <li>Once linked, Instagram Feed &amp; Stories placements work automatically!</li>
+                                </ul>
+                            </div>
+                            <div style="display: flex; justify-content: flex-end; margin-top: 1rem; gap: 0.6rem;">
+                                <button type="button" class="smart-btn-primary" onclick="openCreateAdModal()">
+                                    Create Ad Now &rarr;
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- ========================================================= -->
+                <!-- AD DETAIL SUB-VIEW (Clicking "See Details >") -->
+                <!-- ========================================================= -->
+                <div id="ads-panel-detail" class="smart-ads-panel" style="display: none;">
+                    <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 1rem; flex-wrap: wrap; gap: 0.75rem;">
+                        <button type="button" class="btn secondary sm" onclick="switchAdTab('dashboard')" style="gap: 6px; font-weight: 700;">
+                            &larr; Ad Detail
+                        </button>
+                        <div style="display: flex; gap: 0.5rem;" id="ad-detail-top-actions"></div>
+                    </div>
+
+                    <div id="ad-detail-summary-card" class="smart-detail-card">
+                        <!-- Populated dynamically -->
+                    </div>
+
+                    <div class="smart-detail-card" style="margin-top: 1.25rem;">
+                        <h3 style="margin: 0 0 0.85rem 0; font-size: 1rem;">Platform-wise Summary</h3>
+                        <div class="smart-platform-tabs">
+                            <button type="button" id="detail-plat-btn-facebook" class="smart-plat-tab active" onclick="switchDetailPlatform('facebook')">
+                                📘 Facebook
+                            </button>
+                            <button type="button" id="detail-plat-btn-instagram" class="smart-plat-tab" onclick="switchDetailPlatform('instagram')">
+                                📸 Instagram
+                            </button>
+                        </div>
+                        <div id="ad-detail-platform-body" style="margin-top: 1rem;">
+                            <!-- Populated dynamically -->
+                        </div>
                     </div>
                 </div>
 
                 <footer class="page-footer">
-                    <p>Inspenox Business Suite For Marketing &bull; Meta Ads Manager</p>
+                    <p>Inspenox Business Suite For Marketing &bull; Meta Ads</p>
                 </footer>
             </section>
 
@@ -7476,434 +7877,243 @@
         }
     </style>
 
-    <!-- Create Meta Ad Campaign Modal -->
-    <div id="create-ad-modal" class="modal-overlay hidden" onclick="if(event.target === this) closeCreateAdModal()"
-        style="position: fixed; top: 0; left: 0; right: 0; bottom: 0; width: 100vw; height: 100vh; z-index: 99999; background: rgba(0, 0, 0, 0.75); backdrop-filter: blur(4px); display: none; align-items: center; justify-content: center;">
-        <div class="modal-content"
-            style="max-width: 1040px; width: 95%; height: 90vh; max-height: 820px; display: flex; flex-direction: column; padding: 0; overflow: hidden; border-radius: var(--radius); border: 1px solid var(--border); background: var(--bg-card); box-shadow: 0 20px 50px rgba(0,0,0,0.6);">
-
-            <!-- Modal Header -->
-            <div
-                style="padding: 1rem 1.5rem; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; background: var(--bg-surface);">
+    <!-- Meta Ads Step 1 Guidance Modal ("Opt in to all current and future Pages") -->
+    <div id="fb-steps-modal" class="smart-modal-overlay hidden" onclick="if(event.target === this) closeSmartModal('fb-steps-modal')">
+        <div class="smart-modal-box">
+            <div style="display:flex; align-items:flex-start; justify-content:space-between; margin-bottom:1rem;">
                 <div>
-                    <h2
-                        style="margin: 0; font-size: 1.15rem; color: var(--text-main); display: flex; align-items: center; gap: 0.5rem;">
-                        <span>📢 Create Meta Ad Campaign</span>
-                        <span
-                            style="font-size: 0.65rem; background: rgba(16,185,129,0.15); color: #10b981; padding: 2px 8px; border-radius: 999px; font-weight: 700;">Direct
-                            Meta Billing</span>
-                    </h2>
-                    <p style="margin: 2px 0 0 0; font-size: 0.75rem; color: var(--text-muted);">
-                        5-Step Setup for Click-to-WhatsApp, Instagram DMs & Lead Gen Ads with Real-Time Mockup.
-                    </p>
+                    <h3 style="margin:0; font-size:1.15rem; color:var(--text-main);">Please follow the steps</h3>
+                    <div style="font-size:0.82rem; color:var(--text-muted); margin-top:2px;">For seamless Facebook &amp; WhatsApp integration</div>
                 </div>
-                <button class="icon-btn" onclick="closeCreateAdModal()" style="font-size: 1.25rem;">✕</button>
+                <button type="button" class="icon-btn" onclick="closeSmartModal('fb-steps-modal')">✕</button>
             </div>
 
-            <!-- Stepper Progress Bar -->
-            <div class="ad-stepper-bar">
-                <div id="ad-step-pill-1" class="ad-step-pill active" onclick="setAdStep(1)">
-                    <span class="step-num">1</span>
-                    <span>Account & Page</span>
-                </div>
-                <div id="ad-step-pill-2" class="ad-step-pill" onclick="setAdStep(2)">
-                    <span class="step-num">2</span>
-                    <span>Destination & Creative</span>
-                </div>
-                <div id="ad-step-pill-3" class="ad-step-pill" onclick="setAdStep(3)">
-                    <span class="step-num">3</span>
-                    <span>Budget & Schedule</span>
-                </div>
-                <div id="ad-step-pill-4" class="ad-step-pill" onclick="setAdStep(4)">
-                    <span class="step-num">4</span>
-                    <span>Audience & Placements</span>
-                </div>
-                <div id="ad-step-pill-5" class="ad-step-pill" onclick="setAdStep(5)">
-                    <span class="step-num">5</span>
-                    <span>Review & Publish</span>
-                </div>
+            <div style="padding:0.9rem 1rem; border-radius:10px; background:rgba(59,130,246,0.1); border:1px solid rgba(59,130,246,0.28); font-size:0.82rem; color:var(--text-main); line-height:1.5; margin-bottom:1rem;">
+                <b>During Facebook Page integration:</b> Please choose the <i>Opt in to all current and future</i> option so Meta Ads gets access to your existing and any new pages you create later.
             </div>
 
-            <!-- Modal Body Split View (Left Form / Right Phone Mockup) -->
-            <div style="flex: 1; display: grid; grid-template-columns: 1fr 380px; overflow: hidden;">
-                <!-- Left Column: Step Contents -->
-                <div style="padding: 1.5rem; overflow-y: auto; border-right: 1px solid var(--border);">
-
-                    <!-- STEP 1: Connect Account & Page -->
-                    <div id="ad-step-content-1">
-                        <h3 style="font-size: 0.95rem; margin-bottom: 0.4rem; color: var(--text-main);">Step 1: Select
-                            Meta Ad Account & Page</h3>
-                        <p style="font-size: 0.78rem; color: var(--text-muted); margin-bottom: 1.25rem;">
-                            Select which Meta Ad Account will fund the ad budget and which Facebook/Instagram profile
-                            will run it.
-                        </p>
-
-                        <div class="form-group" style="margin-bottom: 1.25rem;">
-                            <label
-                                style="font-size: 0.78rem; font-weight: 700; color: var(--text-main); display: block; margin-bottom: 0.35rem;">
-                                Campaign / Ad Name *
-                            </label>
-                            <input type="text" id="ad-form-name" placeholder="e.g. Summer Promo - Rotavator Offer"
-                                oninput="updateAdLivePreview()"
-                                style="width: 100%; padding: 0.55rem 0.8rem; border-radius: 8px; background: var(--bg-surface); border: 1px solid var(--border); color: var(--text-main); font-size: 0.85rem;" />
-                        </div>
-
-                        <div class="form-group" style="margin-bottom: 1.25rem;">
-                            <label
-                                style="font-size: 0.78rem; font-weight: 700; color: var(--text-main); display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.35rem;">
-                                <span>Meta Ad Account *</span>
-                                <span style="font-size: 0.7rem; color: #10b981; font-weight: 600;">Direct Meta
-                                    Billing</span>
-                            </label>
-                            <select id="ad-form-account"
-                                style="width: 100%; padding: 0.55rem 0.8rem; border-radius: 8px; background: var(--bg-surface); border: 1px solid var(--border); color: var(--text-main); font-size: 0.85rem;">
-                                <option value="act_default">Loading Ad Accounts...</option>
-                            </select>
-                            <div style="font-size: 0.72rem; color: var(--text-muted); margin-top: 4px;">
-                                Meta bills this account directly via the credit/debit card or UPI on file.
-                            </div>
-                        </div>
-
-                        <div class="form-group" style="margin-bottom: 1.25rem;">
-                            <label
-                                style="font-size: 0.78rem; font-weight: 700; color: var(--text-main); display: block; margin-bottom: 0.35rem;">
-                                Facebook Page & Connected Instagram *
-                            </label>
-                            <select id="ad-form-page" onchange="updateAdLivePreview()"
-                                style="width: 100%; padding: 0.55rem 0.8rem; border-radius: 8px; background: var(--bg-surface); border: 1px solid var(--border); color: var(--text-main); font-size: 0.85rem;">
-                                <option value="page_default">Loading Pages...</option>
-                            </select>
-                        </div>
-
-                        <div
-                            style="padding: 0.85rem; border-radius: 8px; background: rgba(59, 130, 246, 0.1); border: 1px solid rgba(59, 130, 246, 0.25); font-size: 0.75rem; color: var(--text-main); line-height: 1.4;">
-                            💡 <b>Direct Meta Billing Note:</b> All ad spend is paid directly to Meta via your connected
-                            payment method with official GST invoices issued by Meta. Inspenox charges zero platform
-                            commission.
-                        </div>
+            <div style="font-size:0.85rem; font-weight:700; color:var(--text-main); margin-bottom:0.5rem;">Page access (Step-2)</div>
+            <div style="border:1.5px solid var(--primary); border-radius:10px; padding:0.85rem 1rem; background:var(--primary-light); margin-bottom:0.6rem;">
+                <div style="display:flex; align-items:center; justify-content:space-between; gap:0.5rem;">
+                    <div style="display:flex; align-items:center; gap:0.55rem; font-weight:700; font-size:0.86rem; color:var(--text-main);">
+                        <span style="color:var(--primary); font-size:1.05rem;">◉</span>
+                        <span>Opt in to all current and future Pages</span>
                     </div>
-
-                    <!-- STEP 2: Destination & Creative -->
-                    <div id="ad-step-content-2" style="display: none;">
-                        <h3 style="font-size: 0.95rem; margin-bottom: 0.4rem; color: var(--text-main);">Step 2: Choose
-                            Ad Destination & Creative</h3>
-                        <p style="font-size: 0.78rem; color: var(--text-muted); margin-bottom: 1rem;">
-                            Select where customer clicks should redirect, set your ad copy, and preview live on the
-                            phone.
-                        </p>
-
-                        <!-- Destination Cards Grid -->
-                        <div
-                            style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.6rem; margin-bottom: 1.25rem;">
-                            <div class="ad-dest-card selected" data-dest="WHATSAPP"
-                                onclick="selectAdDestination('WHATSAPP')">
-                                <span style="font-size: 1.3rem;">💬</span>
-                                <div>
-                                    <div style="font-weight: 700; font-size: 0.82rem; color: var(--text-main);">WhatsApp
-                                        (CTWA)</div>
-                                    <div style="font-size: 0.7rem; color: #10b981; font-weight: 600;">Recommended &bull;
-                                        Pre-Verified</div>
-                                </div>
-                            </div>
-                            <div class="ad-dest-card" data-dest="INSTAGRAM_DIRECT"
-                                onclick="selectAdDestination('INSTAGRAM_DIRECT')">
-                                <span style="font-size: 1.3rem;">📸</span>
-                                <div>
-                                    <div style="font-weight: 700; font-size: 0.82rem; color: var(--text-main);">
-                                        Instagram DM</div>
-                                    <div style="font-size: 0.7rem; color: var(--text-muted);">Direct message on IG</div>
-                                </div>
-                            </div>
-                            <div class="ad-dest-card" data-dest="INSTANT_FORM"
-                                onclick="selectAdDestination('INSTANT_FORM')">
-                                <span style="font-size: 1.3rem;">📋</span>
-                                <div>
-                                    <div style="font-weight: 700; font-size: 0.82rem; color: var(--text-main);">Instant
-                                        Lead Form</div>
-                                    <div style="font-size: 0.7rem; color: var(--text-muted);">In-app popup lead form
-                                    </div>
-                                </div>
-                            </div>
-                            <div class="ad-dest-card" data-dest="WEBSITE" onclick="selectAdDestination('WEBSITE')">
-                                <span style="font-size: 1.3rem;">🌐</span>
-                                <div>
-                                    <div style="font-weight: 700; font-size: 0.82rem; color: var(--text-main);">Website
-                                        Link</div>
-                                    <div style="font-size: 0.7rem; color: var(--text-muted);">Landing page URL</div>
-                                </div>
-                            </div>
-                        </div>
-
-                        <!-- WhatsApp Destination Details (Pre-Verified WABA) -->
-                        <div id="ad-destination-whatsapp-block"
-                            style="background: rgba(16,185,129,0.08); border: 1px solid rgba(16,185,129,0.25); border-radius: 8px; padding: 0.85rem; margin-bottom: 1.25rem;">
-                            <label
-                                style="font-size: 0.78rem; font-weight: 700; color: #10b981; display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.35rem;">
-                                <span>Verified WhatsApp WABA Number (No OTP Required)</span>
-                                <span
-                                    style="font-size: 0.65rem; background: #10b981; color: #fff; padding: 2px 6px; border-radius: 999px;">Cloud
-                                    API Verified</span>
-                            </label>
-                            <select id="ad-form-waba"
-                                style="width: 100%; padding: 0.5rem 0.75rem; border-radius: 8px; background: var(--bg-card); border: 1px solid var(--border); color: var(--text-main); font-size: 0.85rem; font-weight: 600;">
-                                <option value="">Loading registered numbers...</option>
-                            </select>
-
-                            <div style="margin-top: 0.75rem;">
-                                <label
-                                    style="font-size: 0.75rem; font-weight: 700; color: var(--text-main); display: block; margin-bottom: 0.25rem;">
-                                    Pre-filled WhatsApp Welcome Message (Icebreaker)
-                                </label>
-                                <textarea id="ad-form-icebreaker" rows="2"
-                                    placeholder="Hi, I saw your ad and want to know more about this offer!"
-                                    oninput="updateAdLivePreview()"
-                                    style="width: 100%; padding: 0.5rem 0.75rem; border-radius: 8px; background: var(--bg-card); border: 1px solid var(--border); color: var(--text-main); font-size: 0.8rem; resize: vertical;">Hi, I saw your ad on Facebook/Instagram and want to know more about your offerings!</textarea>
-                                <div style="font-size: 0.7rem; color: var(--text-muted); margin-top: 2px;">
-                                    When a user clicks the ad, WhatsApp opens with this message already typed and ready
-                                    to send!
-                                </div>
-                            </div>
-                        </div>
-
-                        <!-- Website URL Block -->
-                        <div id="ad-destination-website-block" style="display: none; margin-bottom: 1.25rem;">
-                            <label
-                                style="font-size: 0.78rem; font-weight: 700; color: var(--text-main); display: block; margin-bottom: 0.35rem;">Website
-                                / Landing Page URL *</label>
-                            <input type="url" id="ad-form-website-url" placeholder="https://yourwebsite.com/product"
-                                oninput="updateAdLivePreview()"
-                                style="width: 100%; padding: 0.55rem 0.8rem; border-radius: 8px; background: var(--bg-surface); border: 1px solid var(--border); color: var(--text-main); font-size: 0.85rem;" />
-                        </div>
-
-                        <!-- Ad Creative Inputs -->
-                        <div class="form-group" style="margin-bottom: 1rem;">
-                            <label
-                                style="font-size: 0.78rem; font-weight: 700; color: var(--text-main); display: block; margin-bottom: 0.35rem;">
-                                Ad Headline (Shown beside CTA button) *
-                            </label>
-                            <input type="text" id="ad-form-headline" value="Chat with us on WhatsApp"
-                                oninput="updateAdLivePreview()"
-                                style="width: 100%; padding: 0.55rem 0.8rem; border-radius: 8px; background: var(--bg-surface); border: 1px solid var(--border); color: var(--text-main); font-size: 0.85rem;" />
-                        </div>
-
-                        <div class="form-group" style="margin-bottom: 1rem;">
-                            <label
-                                style="font-size: 0.78rem; font-weight: 700; color: var(--text-main); display: block; margin-bottom: 0.35rem;">
-                                Primary Text (Caption / Body copy) *
-                            </label>
-                            <textarea id="ad-form-primary-text" rows="3"
-                                placeholder="Explain your product or special offer clearly..."
-                                oninput="updateAdLivePreview()"
-                                style="width: 100%; padding: 0.55rem 0.8rem; border-radius: 8px; background: var(--bg-surface); border: 1px solid var(--border); color: var(--text-main); font-size: 0.82rem; resize: vertical;">Get high-quality products and verified service directly from our official store. Tap below to chat with us on WhatsApp!</textarea>
-                        </div>
-
-                        <div class="form-group" style="margin-bottom: 1rem;">
-                            <label
-                                style="font-size: 0.78rem; font-weight: 700; color: var(--text-main); display: block; margin-bottom: 0.35rem;">
-                                Ad Creative Image / Video URL
-                            </label>
-                            <div style="display: flex; gap: 0.5rem;">
-                                <input type="url" id="ad-form-media-url" placeholder="https://example.com/ad-image.jpg"
-                                    oninput="updateAdLivePreview()"
-                                    style="flex: 1; padding: 0.55rem 0.8rem; border-radius: 8px; background: var(--bg-surface); border: 1px solid var(--border); color: var(--text-main); font-size: 0.85rem;" />
-                                <button type="button" class="btn secondary sm"
-                                    onclick="switchView('media'); closeCreateAdModal();"
-                                    style="white-space: nowrap; font-size: 0.75rem;">
-                                    Browse Media
-                                </button>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- STEP 3: Budget & Schedule -->
-                    <div id="ad-step-content-3" style="display: none;">
-                        <h3 style="font-size: 0.95rem; margin-bottom: 0.4rem; color: var(--text-main);">Step 3: Set Ad
-                            Budget & Schedule</h3>
-                        <p style="font-size: 0.78rem; color: var(--text-muted); margin-bottom: 1.25rem;">
-                            Set your daily spend limit. You can pause or stop the ad at any time.
-                        </p>
-
-                        <div class="form-group" style="margin-bottom: 1.25rem;">
-                            <label
-                                style="font-size: 0.78rem; font-weight: 700; color: var(--text-main); display: block; margin-bottom: 0.35rem;">
-                                Daily Budget (₹ INR) *
-                            </label>
-                            <input type="number" id="ad-form-budget" value="1000" min="100" step="50"
-                                oninput="updateEstimatedReach(this.value)"
-                                style="width: 100%; padding: 0.65rem 0.85rem; border-radius: 8px; background: var(--bg-surface); border: 1px solid var(--border); color: var(--text-main); font-size: 1.1rem; font-weight: 700;" />
-                        </div>
-
-                        <!-- Quick Budget Pills -->
-                        <div style="display: flex; gap: 0.5rem; flex-wrap: wrap; margin-bottom: 1.25rem;">
-                            <div class="budget-pill" data-amount="500" onclick="selectQuickBudget(500)">₹500 / day</div>
-                            <div class="budget-pill active" data-amount="1000" onclick="selectQuickBudget(1000)">₹1,000
-                                / day</div>
-                            <div class="budget-pill" data-amount="2500" onclick="selectQuickBudget(2500)">₹2,500 / day
-                            </div>
-                            <div class="budget-pill" data-amount="5000" onclick="selectQuickBudget(5000)">₹5,000 / day
-                            </div>
-                        </div>
-
-                        <!-- Estimated Reach Box -->
-                        <div
-                            style="background: var(--bg-surface); border: 1px solid var(--border); border-radius: 8px; padding: 1rem; margin-bottom: 1.25rem;">
-                            <div
-                                style="font-size: 0.75rem; font-weight: 700; color: var(--text-muted); text-transform: uppercase;">
-                                Estimated Daily Results</div>
-                            <div
-                                style="display: flex; justify-content: space-between; align-items: center; margin-top: 0.5rem;">
-                                <span style="font-size: 0.82rem; color: var(--text-main);">Daily Reach</span>
-                                <span id="ad-estimated-reach"
-                                    style="font-weight: 700; color: #10b981; font-size: 0.9rem;">2,800 – 7,500
-                                    people/day</span>
-                            </div>
-                            <div
-                                style="display: flex; justify-content: space-between; align-items: center; margin-top: 0.4rem;">
-                                <span style="font-size: 0.82rem; color: var(--text-main);">Est. WhatsApp Inbound
-                                    Clicks</span>
-                                <span id="ad-estimated-clicks"
-                                    style="font-weight: 700; color: #3b82f6; font-size: 0.9rem;">120 – 350
-                                    clicks/day</span>
-                            </div>
-                        </div>
-
-                        <div
-                            style="padding: 0.75rem; background: rgba(245, 158, 11, 0.1); border: 1px solid rgba(245, 158, 11, 0.25); border-radius: 8px; font-size: 0.75rem; color: var(--text-main);">
-                            ⏱ <b>Schedule:</b> Starts immediately upon Meta review approval and runs continuously until
-                            paused.
-                        </div>
-                    </div>
-
-                    <!-- STEP 4: Audience & Placements -->
-                    <div id="ad-step-content-4" style="display: none;">
-                        <h3 style="font-size: 0.95rem; margin-bottom: 0.4rem; color: var(--text-main);">Step 4:
-                            Placements & Audience Targeting</h3>
-                        <p style="font-size: 0.78rem; color: var(--text-muted); margin-bottom: 1.25rem;">
-                            Choose where Meta distributes your ad across Facebook & Instagram.
-                        </p>
-
-                        <div class="form-group" style="margin-bottom: 1.25rem;">
-                            <label
-                                style="font-size: 0.78rem; font-weight: 700; color: var(--text-main); display: block; margin-bottom: 0.35rem;">
-                                Placements Distribution
-                            </label>
-                            <div
-                                style="padding: 0.85rem; border-radius: 8px; background: var(--bg-surface); border: 1.5px solid var(--primary); margin-bottom: 0.5rem;">
-                                <div
-                                    style="display: flex; align-items: center; gap: 0.5rem; font-weight: 700; font-size: 0.85rem; color: var(--primary);">
-                                    <span>⚡ Advantage+ Placements (Recommended by Meta)</span>
-                                </div>
-                                <div style="font-size: 0.72rem; color: var(--text-muted); margin-top: 4px;">
-                                    Automatically distributes budget across Facebook Feed, Instagram Feed, Instagram
-                                    Stories, Reels, and Explore for maximum conversions.
-                                </div>
-                            </div>
-                        </div>
-
-                        <div class="form-group" style="margin-bottom: 1rem;">
-                            <label
-                                style="font-size: 0.78rem; font-weight: 700; color: var(--text-main); display: block; margin-bottom: 0.35rem;">
-                                Target Country
-                            </label>
-                            <input type="text" value="India (IN)" disabled
-                                style="width: 100%; padding: 0.55rem 0.8rem; border-radius: 8px; background: var(--bg-card); border: 1px solid var(--border); color: var(--text-muted); font-size: 0.85rem;" />
-                        </div>
-
-                        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem; margin-bottom: 1rem;">
-                            <div>
-                                <label
-                                    style="font-size: 0.75rem; font-weight: 700; color: var(--text-main); display: block; margin-bottom: 0.35rem;">Age
-                                    Range</label>
-                                <select
-                                    style="width: 100%; padding: 0.5rem; border-radius: 8px; background: var(--bg-surface); border: 1px solid var(--border); color: var(--text-main); font-size: 0.82rem;">
-                                    <option>18 – 65+ (All Adults)</option>
-                                    <option>21 – 55 (Prime Buyers)</option>
-                                    <option>25 – 60 (Business Owners)</option>
-                                </select>
-                            </div>
-                            <div>
-                                <label
-                                    style="font-size: 0.75rem; font-weight: 700; color: var(--text-main); display: block; margin-bottom: 0.35rem;">Gender</label>
-                                <select
-                                    style="width: 100%; padding: 0.5rem; border-radius: 8px; background: var(--bg-surface); border: 1px solid var(--border); color: var(--text-main); font-size: 0.82rem;">
-                                    <option>All Genders</option>
-                                    <option>Men</option>
-                                    <option>Women</option>
-                                </select>
-                            </div>
-                        </div>
-
-                        <div class="form-group" style="margin-bottom: 1rem;">
-                            <label
-                                style="font-size: 0.78rem; font-weight: 700; color: var(--text-main); display: block; margin-bottom: 0.35rem;">
-                                Detailed Interests (Optional)
-                            </label>
-                            <input type="text" placeholder="e.g. Agriculture, Real Estate, E-Commerce, Retail"
-                                style="width: 100%; padding: 0.55rem 0.8rem; border-radius: 8px; background: var(--bg-surface); border: 1px solid var(--border); color: var(--text-main); font-size: 0.82rem;" />
-                        </div>
-                    </div>
-
-                    <!-- STEP 5: Review & Publish -->
-                    <div id="ad-step-content-5" style="display: none;">
-                        <h3 style="font-size: 0.95rem; margin-bottom: 0.4rem; color: var(--text-main);">Step 5: Final
-                            Review & 1-Click Publish</h3>
-                        <p style="font-size: 0.78rem; color: var(--text-muted); margin-bottom: 1.25rem;">
-                            Confirm your campaign parameters before publishing to Meta Graph API.
-                        </p>
-
-                        <div id="ad-summary-review-box">
-                            <!-- Populated dynamically -->
-                        </div>
-                    </div>
+                    <span style="background:var(--primary); color:#fff; font-size:0.68rem; font-weight:800; padding:2px 8px; border-radius:999px;">&larr; Please Select This</span>
                 </div>
+                <p style="margin:0.35rem 0 0 1.55rem; font-size:0.76rem; color:var(--text-muted);">
+                    This will give access to your current Pages, in addition to any Pages that you create in the future.
+                </p>
+            </div>
+            <div style="border:1px solid var(--border); border-radius:10px; padding:0.75rem 1rem; color:var(--text-muted); font-size:0.82rem; margin-bottom:1.25rem;">
+                ◯ &nbsp; Opt in to current Pages only
+            </div>
 
-                <!-- Right Column: Interactive Phone Mockup Preview -->
-                <div
-                    style="background: var(--bg-surface); padding: 1.25rem; display: flex; flex-direction: column; align-items: center; justify-content: flex-start; overflow-y: auto;">
+            <button type="button" class="smart-btn-primary" style="width:100%; padding:0.75rem;" onclick="continueFromFbSteps()">
+                CONTINUE
+            </button>
+        </div>
+    </div>
 
-                    <!-- Platform Toggle Pills -->
-                    <div
-                        style="display: flex; gap: 0.4rem; margin-bottom: 1rem; background: var(--bg-card); padding: 4px; border-radius: 999px; border: 1px solid var(--border);">
-                        <button type="button" id="btn-preview-fb" class="btn sm active"
-                            onclick="switchAdPreviewPlatform('facebook')"
-                            style="border-radius: 999px; font-size: 0.72rem; padding: 4px 12px; font-weight: 700;">
-                            Facebook Feed
-                        </button>
-                        <button type="button" id="btn-preview-ig" class="btn sm secondary"
-                            onclick="switchAdPreviewPlatform('instagram')"
-                            style="border-radius: 999px; font-size: 0.72rem; padding: 4px 12px; font-weight: 700;">
-                            Instagram Feed
-                        </button>
-                    </div>
+    <!-- Meta Ads Facebook Login & Page Picker Modal -->
+    <div id="fb-connect-modal" class="smart-modal-overlay hidden" onclick="if(event.target === this) closeSmartModal('fb-connect-modal')">
+        <div class="smart-modal-box">
+            <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:1rem;">
+                <h3 style="margin:0; font-size:1.15rem; color:var(--text-main);">Facebook Page</h3>
+                <button type="button" class="icon-btn" onclick="closeSmartModal('fb-connect-modal')">✕</button>
+            </div>
 
-                    <!-- Smartphone Mockup -->
-                    <div class="phone-mockup-frame">
-                        <div class="phone-mockup-speaker"></div>
-                        <div class="phone-mockup-screen" id="ad-phone-mockup-inner">
-                            <!-- Populated dynamically by updateAdLivePreview() -->
-                        </div>
+            <!-- Auto-Use Active WABA Account Quick Card -->
+            <div id="fb-modal-waba-auto-box" style="display:none; padding:0.85rem 1rem; border-radius:10px; background:rgba(16,185,129,0.12); border:1px solid rgba(16,185,129,0.35); margin-bottom:1rem;">
+                <div style="font-size:0.82rem; font-weight:700; color:#10b981; margin-bottom:0.35rem;">
+                    ✅ Active WABA Detected on This Account
+                </div>
+                <div id="fb-modal-waba-auto-desc" style="font-size:0.78rem; color:var(--text-main); margin-bottom:0.65rem;">
+                    We found an active WhatsApp Business Account. You can automatically use its linked Facebook Business account!
+                </div>
+                <button type="button" class="smart-btn-primary-sm" onclick="useActiveWabaAccount()" style="width:100%;">
+                    ⚡ Automatically Use Active WABA Account
+                </button>
+            </div>
+
+            <!-- Facebook OAuth + Create Page Actions -->
+            <div style="display:flex; flex-direction:column; gap:0.65rem; align-items:center; margin-bottom:1rem;">
+                <button type="button" id="btn-fb-oauth-login" class="smart-fb-login-btn" style="width:100%; justify-content:center;" onclick="triggerFacebookOAuth()">
+                    <span class="fb-f-badge">f</span>
+                    <span>Continue with Facebook</span>
+                </button>
+                <a href="https://www.facebook.com/pages/create" target="_blank" rel="noopener noreferrer"
+                    class="btn secondary sm" style="width:100%; justify-content:center; text-decoration:none;">
+                    + Create Facebook Page
+                </a>
+            </div>
+
+            <div class="smart-or-divider"><span>Or Select Connected Page</span></div>
+
+            <div id="fb-pages-radio-list" style="margin-top:0.75rem; max-height:220px; overflow-y:auto;">
+                <!-- Populated dynamically -->
+            </div>
+
+            <!-- Collapsible Manual Token Connect (for environments without FB App OAuth) -->
+            <details id="fb-manual-token-details" style="margin-top:0.85rem; font-size:0.78rem; color:var(--text-muted);">
+                <summary style="cursor:pointer; font-weight:600; color:var(--primary);">Connect via Meta Access Token (Optional)</summary>
+                <div style="margin-top:0.6rem; display:flex; gap:0.5rem;">
+                    <input type="text" id="fb-manual-token-input" placeholder="Paste Facebook User / System Access Token..."
+                        style="flex:1; padding:0.5rem 0.7rem; border-radius:8px; background:var(--bg-surface); border:1px solid var(--border); color:var(--text-main); font-size:0.78rem;" />
+                    <button type="button" class="btn secondary sm" onclick="connectViaManualFbToken()">Verify</button>
+                </div>
+            </details>
+
+            <div style="display:flex; justify-content:flex-end; gap:0.6rem; margin-top:1.25rem;">
+                <button type="button" class="btn secondary sm" onclick="closeSmartModal('fb-connect-modal')">Cancel</button>
+                <button type="button" class="smart-btn-primary-sm" onclick="confirmSelectedFbPage()">Next: Link WhatsApp &rarr;</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Meta Ads Link Your WhatsApp Modal -->
+    <div id="wa-link-modal" class="smart-modal-overlay hidden" onclick="if(event.target === this) closeSmartModal('wa-link-modal')">
+        <div class="smart-modal-box">
+            <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:1rem;">
+                <h3 style="margin:0; font-size:1.15rem; color:var(--text-main);">Link your WhatsApp</h3>
+                <button type="button" class="icon-btn" onclick="closeSmartModal('wa-link-modal')">✕</button>
+            </div>
+
+            <div style="margin-bottom:1rem;">
+                <div style="font-size:0.78rem; font-weight:700; color:var(--text-muted); margin-bottom:0.35rem;">Facebook Page</div>
+                <div style="display:flex; align-items:center; gap:0.7rem; padding:0.65rem 0.85rem; border-radius:10px; background:var(--bg-surface); border:1px solid var(--border);">
+                    <div class="smart-fb-page-avatar" style="width:36px; height:36px; font-size:1rem;">f</div>
+                    <div>
+                        <div id="wa-modal-page-name" style="font-weight:700; font-size:0.9rem; color:var(--text-main);">Business Page</div>
+                        <div style="font-size:0.74rem; color:#10b981; font-weight:700;">Successful</div>
                     </div>
                 </div>
             </div>
 
-            <!-- Modal Footer -->
-            <div
-                style="padding: 0.85rem 1.5rem; border-top: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; background: var(--bg-surface);">
-                <button type="button" class="btn secondary" onclick="closeCreateAdModal()">Cancel</button>
-                <div style="display: flex; gap: 0.6rem;">
-                    <button type="button" id="ad-btn-prev" class="btn secondary" onclick="prevAdStep()"
-                        style="display: none;">
-                        ← Previous
-                    </button>
-                    <button type="button" id="ad-btn-next" class="btn primary" onclick="nextAdStep()"
-                        style="font-weight: 700;">
-                        Next Step →
-                    </button>
-                    <button type="button" id="ad-btn-publish" class="btn primary" onclick="publishAd()"
-                        style="display: none; font-weight: 800; background: linear-gradient(135deg, #10b981 0%, #059669 100%); box-shadow: 0 4px 14px rgba(16, 185, 129, 0.4);">
-                        <span>🚀 Publish Ad to Meta</span>
-                    </button>
+            <div style="margin-bottom:1rem;">
+                <label for="wa-modal-phone-input" style="display:flex; align-items:center; justify-content:space-between; font-size:0.82rem; font-weight:700; color:var(--text-main); margin-bottom:0.35rem;">
+                    <span>Business WhatsApp Number</span>
+                    <span id="wa-modal-waba-badge" class="smart-waba-pill" style="display:none;">Active WABA</span>
+                </label>
+                <input type="text" id="wa-modal-phone-input" placeholder="+91 98765 43210"
+                    style="width:100%; padding:0.65rem 0.85rem; border-radius:10px; background:var(--bg-surface); border:1px solid var(--border); color:var(--text-main); font-size:0.95rem; font-weight:700;" />
+                <div style="font-size:0.74rem; color:var(--text-muted); margin-top:0.45rem;">
+                    Don't have Business WhatsApp? Download Business WhatsApp and convert your number, or use your active Inspenox WABA number above.
                 </div>
+            </div>
+
+            <div style="padding:1rem; border-radius:12px; background:rgba(59,130,246,0.08); border:1px solid rgba(59,130,246,0.22); text-align:center; margin-bottom:1.25rem;">
+                <div style="font-size:1.5rem; margin-bottom:0.35rem;">📘 🔗 💬</div>
+                <div style="font-size:0.82rem; font-weight:600; color:var(--text-main);">
+                    Link your Business WhatsApp Number to your Facebook Page to get customer inquiries directly on WhatsApp.
+                </div>
+            </div>
+
+            <button type="button" class="smart-btn-primary" style="width:100%; padding:0.75rem;" onclick="saveWhatsAppFacebookLink()">
+                Link Number
+            </button>
+        </div>
+    </div>
+
+    <!-- Meta Ads Thank You Modal -->
+    <div id="ad-thankyou-modal" class="smart-modal-overlay hidden" onclick="if(event.target === this) goToDashboardFromThankYou()">
+        <div class="smart-modal-box" style="text-align:center; max-width:420px; padding:2rem 1.5rem;">
+            <div style="width:64px; height:64px; border-radius:50%; background:rgba(16,185,129,0.16); color:#10b981; font-size:2rem; display:flex; align-items:center; justify-content:center; margin:0 auto 1rem auto;">
+                ✔
+            </div>
+            <h3 style="margin:0 0 0.5rem 0; font-size:1.25rem; color:var(--text-main);">Thank You !!</h3>
+            <p id="ad-thankyou-message" style="margin:0 0 1.25rem 0; font-size:0.88rem; color:var(--text-muted); line-height:1.5;">
+                Your WhatsApp number has been linked to your Facebook page successfully.
+            </p>
+            <button type="button" class="smart-btn-primary" onclick="goToDashboardFromThankYou()">
+                Go to Dashboard
+            </button>
+        </div>
+    </div>
+
+    <!-- Meta Ads Extend Ad Modal -->
+    <div id="ad-extend-modal" class="smart-modal-overlay hidden" onclick="if(event.target === this) closeSmartModal('ad-extend-modal')">
+        <div class="smart-modal-box" style="max-width:440px;">
+            <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:1rem;">
+                <h3 style="margin:0; font-size:1.1rem; color:var(--text-main);">Extend Smart Ad</h3>
+                <button type="button" class="icon-btn" onclick="closeSmartModal('ad-extend-modal')">✕</button>
+            </div>
+            <p style="font-size:0.82rem; color:var(--text-muted); margin:0 0 1rem 0;">
+                Add more days and budget to keep generating WhatsApp leads for <strong id="extend-ad-name-label">this campaign</strong>.
+            </p>
+            <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:0.6rem; margin-bottom:1.25rem;">
+                <button type="button" class="smart-package-card selected" id="extend-opt-7" onclick="selectExtendOption(7, 2999)" style="padding:0.8rem 0.5rem;">
+                    <div style="font-weight:800; font-size:0.95rem;">+7 Days</div>
+                    <div style="font-size:0.8rem; color:var(--primary); font-weight:700;">₹2,999</div>
+                </button>
+                <button type="button" class="smart-package-card" id="extend-opt-15" onclick="selectExtendOption(15, 5999)" style="padding:0.8rem 0.5rem;">
+                    <div style="font-weight:800; font-size:0.95rem;">+15 Days</div>
+                    <div style="font-size:0.8rem; color:var(--primary); font-weight:700;">₹5,999</div>
+                </button>
+                <button type="button" class="smart-package-card" id="extend-opt-30" onclick="selectExtendOption(30, 11999)" style="padding:0.8rem 0.5rem;">
+                    <div style="font-weight:800; font-size:0.95rem;">+30 Days</div>
+                    <div style="font-size:0.8rem; color:var(--primary); font-weight:700;">₹11,999</div>
+                </button>
+            </div>
+            <div style="display:flex; justify-content:flex-end; gap:0.6rem;">
+                <button type="button" class="btn secondary sm" onclick="closeSmartModal('ad-extend-modal')">Cancel</button>
+                <button type="button" class="smart-btn-primary-sm" onclick="submitExtendAd()">Confirm &amp; Extend</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Meta Ads Help Modal -->
+    <div id="ad-help-modal" class="smart-modal-overlay hidden" onclick="if(event.target === this) closeSmartModal('ad-help-modal')">
+        <div class="smart-modal-box" style="max-width:460px;">
+            <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:1rem;">
+                <h3 style="margin:0; font-size:1.1rem; color:var(--text-main);">Meta Ads Help</h3>
+                <button type="button" class="icon-btn" onclick="closeSmartModal('ad-help-modal')">✕</button>
+            </div>
+            <div style="display:flex; flex-direction:column; gap:0.75rem; font-size:0.83rem; color:var(--text-main); line-height:1.5;">
+                <div style="padding:0.75rem; border-radius:10px; background:var(--bg-surface); border:1px solid var(--border);">
+                    <b>1. Automatic WABA Connection:</b> If your workspace already has an active WhatsApp Business API (WABA), Meta Ads automatically uses your connected Meta Business account and verified WhatsApp number.
+                </div>
+                <div style="padding:0.75rem; border-radius:10px; background:var(--bg-surface); border:1px solid var(--border);">
+                    <b>2. Launch in 3 Steps:</b> Pick a Package &rarr; Upload 1080&times;1080 creative (or request a custom design) &rarr; Choose Gender &amp; Locations &rarr; Launch!
+                </div>
+                <div style="padding:0.75rem; border-radius:10px; background:var(--bg-surface); border:1px solid var(--border);">
+                    <b>3. Direct Meta Billing:</b> Meta bills your linked Ad Account directly with 0% commission from Inspenox.
+                </div>
+            </div>
+            <div style="display:flex; justify-content:space-between; margin-top:1.25rem;">
+                <button type="button" class="btn secondary sm" onclick="closeSmartModal('ad-help-modal'); switchView('support');">Open Support Desk</button>
+                <button type="button" class="smart-btn-primary-sm" onclick="closeSmartModal('ad-help-modal')">Got it</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Meta Ads Shareable Integration Link Modal -->
+    <div id="ad-share-link-modal" class="smart-modal-overlay hidden" onclick="if(event.target === this) closeSmartModal('ad-share-link-modal')">
+        <div class="smart-modal-box" style="max-width:460px;">
+            <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:0.85rem;">
+                <h3 style="margin:0; font-size:1.1rem; color:var(--text-main);">Sharable Integration Link</h3>
+                <button type="button" class="icon-btn" onclick="closeSmartModal('ad-share-link-modal')">✕</button>
+            </div>
+            <p style="font-size:0.82rem; color:var(--text-muted); margin:0 0 0.85rem 0;">
+                Share this link with your Facebook Page owner or marketing teammate so they can connect their Facebook Page directly to this workspace.
+            </p>
+            <div style="display:flex; gap:0.5rem;">
+                <input type="text" id="ad-share-link-input" readonly
+                    style="flex:1; padding:0.55rem 0.75rem; border-radius:8px; background:var(--bg-surface); border:1px solid var(--border); color:var(--text-main); font-size:0.8rem;" />
+                <button type="button" class="smart-btn-primary-sm" onclick="copyShareIntegrationLink()">Copy Link</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Meta Ads Workspace Media Library Picker Modal -->
+    <div id="ad-media-picker-modal" class="smart-modal-overlay hidden" onclick="if(event.target === this) closeSmartModal('ad-media-picker-modal')">
+        <div class="smart-modal-box" style="max-width:620px;">
+            <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:1rem;">
+                <h3 style="margin:0; font-size:1.1rem; color:var(--text-main);">Choose from Media Library</h3>
+                <button type="button" class="icon-btn" onclick="closeSmartModal('ad-media-picker-modal')">✕</button>
+            </div>
+            <div id="ad-media-picker-grid" style="display:grid; grid-template-columns:repeat(auto-fill, minmax(140px, 1fr)); gap:0.75rem; max-height:360px; overflow-y:auto;">
+                <!-- Populated dynamically -->
             </div>
         </div>
     </div>
@@ -8130,7 +8340,7 @@
     <script src="/controllers/billingController.js?v=2.7"></script>
     <script src="/controllers/automationController.js?v=2.7"></script>
     <script src="/controllers/simulatorController.js?v=2.7"></script>
-    <script src="/controllers/adsController.js?v=2.7"></script>
+    <script src="/controllers/adsController.js?v=3.0"></script>
     <script src="/controllers/supportController.js?v=2.7"></script>
 </body>
 

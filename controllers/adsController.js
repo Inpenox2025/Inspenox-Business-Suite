@@ -1,13 +1,10 @@
 /**
- * Inspenox Business Suite - Meta Ads Controller
- * Supports Click-to-WhatsApp (CTWA), Instagram DMs, Messenger & Lead Gen Ads
- * With Direct Meta Billing (0% platform fees) & Closed-Loop ROAS Analytics
+ * Inspenox Business Suite - Smart Ads Controller (3-Step Wizard + Auto-WABA Facebook Connect)
  */
-
 (function () {
     function escapeHTML(str) {
         if (typeof window.escapeHtml === 'function') return window.escapeHtml(str);
-        if (!str) return '';
+        if (str === null || str === undefined) return '';
         return String(str)
             .replace(/&/g, '&amp;')
             .replace(/</g, '&lt;')
@@ -17,249 +14,1310 @@
     }
     window.escapeHTML = escapeHTML;
 
+    const PACKAGES = {
+        starter: { id: 'starter', name: 'Starter', total: 2999, days: 7, daily: 428 },
+        growth: { id: 'growth', name: 'Growth', total: 6999, days: 17, daily: 412 },
+        pro: { id: 'pro', name: 'Pro', total: 11999, days: 30, daily: 400 }
+    };
+
+    const STEP_TITLES = {
+        1: 'Select Ads Package',
+        2: 'Select Media',
+        3: 'Set Target Audience & Location'
+    };
+
     let adsList = [];
     let adsAssets = null;
+    let currentTab = 'dashboard';
     let currentAdStep = 1;
-    let previewPlatform = 'facebook'; // 'facebook' or 'instagram'
+    let activeDetailAd = null;
+    let activeDetailPlatforms = null;
+    let currentDetailPlatform = 'facebook';
+    let extendState = { id: null, days: 7, budget: 2999 };
+    let selectedFbUserToken = null;
+    let selectedFbPage = null;
+    let discoveredPages = [];
+    let pickerMediaItems = [];
 
-    let currentAdForm = {
-        name: '',
-        ad_account_id: '',
-        page_id: '',
-        instagram_actor_id: '',
-        destination_type: 'WHATSAPP',
-        whatsapp_phone_number: '',
-        whatsapp_phone_number_id: '',
-        headline: 'Chat with us on WhatsApp',
-        primary_text: '',
-        icebreaker_message: 'Hi, I saw your ad on Facebook/Instagram and want to know more about your offerings!',
-        media_url: '',
-        media_type: 'image',
-        daily_budget: 1000,
-        currency: 'INR',
-        placements: ['facebook_feed', 'instagram_feed', 'instagram_stories'],
-        targeting: {
-            country: 'IN',
-            age_min: 18,
-            age_max: 65,
-            gender: 'ALL',
-            interests: ''
-        }
-    };
+    let currentAdForm = createDefaultForm();
+
+    function createDefaultForm() {
+        return {
+            name: '',
+            package_id: 'growth',
+            package_name: 'Growth',
+            duration_days: 17,
+            total_budget: 6999,
+            daily_budget: 412,
+            ad_account_id: '',
+            page_id: '',
+            page_name: '',
+            instagram_actor_id: '',
+            destination_type: 'WHATSAPP',
+            whatsapp_phone_number: '',
+            whatsapp_phone_number_id: '',
+            headline: 'Chat with us on WhatsApp',
+            primary_text: 'Get verified products & instant support directly on WhatsApp. Tap below to message us now!',
+            icebreaker_message: 'Hi, I saw your ad on Facebook/Instagram and want to know more!',
+            media_url: '',
+            media_type: 'image',
+            custom_design_requested: false,
+            custom_design_notes: '',
+            currency: 'INR',
+            placements: ['facebook_feed', 'instagram_feed'],
+            targeting: {
+                country: 'IN',
+                pan_india: true,
+                target_areas: [],
+                age_min: 18,
+                age_max: 65,
+                gender: 'ALL',
+                interests: ''
+            }
+        };
+    }
 
     function getActiveCompanyId() {
         try {
+            if (typeof window.getCompanyId === 'function') {
+                const cid = window.getCompanyId();
+                if (cid && cid !== 'default' && cid !== 'parent') return String(cid);
+            }
             const coId = localStorage.getItem('inspenox_company_id');
             if (coId && coId !== 'default' && coId !== 'parent') return coId;
             const u = JSON.parse(localStorage.getItem('inspenox_user') || localStorage.getItem('induio_user') || '{}');
             if (u.company_id && String(u.company_id) !== 'default' && String(u.company_id) !== 'parent') return String(u.company_id);
-        } catch(e) {}
+        } catch (e) {}
         return '1';
     }
 
+    function toast(msg, type = 'info') {
+        if (typeof window.showToast === 'function') {
+            window.showToast(msg, type);
+        } else if (typeof window.showModal === 'function' && type === 'error') {
+            window.showModal('Smart Ads', msg);
+        } else {
+            console.log(`[SmartAds ${type}]`, msg);
+        }
+    }
+
+    function openSmartModal(id) {
+        const el = document.getElementById(id);
+        if (el) {
+            el.classList.remove('hidden');
+            el.style.display = 'flex';
+        }
+    }
+
+    function closeSmartModal(id) {
+        const el = document.getElementById(id);
+        if (el) {
+            el.classList.add('hidden');
+            el.style.display = 'none';
+        }
+    }
+    window.closeSmartModal = closeSmartModal;
+
     // =========================================================================
-    // 1. LOAD ADS DASHBOARD & METRICS
+    // 1. TAB SWITCHER & LOAD ADS + AUTO WABA ASSETS
     // =========================================================================
+    function switchAdTab(tab) {
+        currentTab = tab;
+        const panels = ['dashboard', 'create', 'integrations', 'detail'];
+        panels.forEach(p => {
+            const el = document.getElementById(`ads-panel-${p}`);
+            if (el) el.style.display = (p === tab) ? 'block' : 'none';
+            const btn = document.getElementById(`ads-tab-btn-${p}`);
+            if (btn) btn.classList.toggle('active', p === tab);
+        });
+
+        if (tab === 'create') {
+            renderWizardLinkedStrip();
+        }
+    }
+    window.switchAdTab = switchAdTab;
+
     async function loadAds() {
         const coId = getActiveCompanyId();
-        const container = document.getElementById('ads-table-body');
-        const summarySpend = document.getElementById('ad-metric-spend');
-        const summaryClicks = document.getElementById('ad-metric-clicks');
-        const summaryLeads = document.getElementById('ad-metric-leads');
-        const summaryConverted = document.getElementById('ad-metric-converted');
-        const summaryRoas = document.getElementById('ad-metric-roas');
-
-        if (container) {
-            container.innerHTML = `<tr><td colspan="8" style="text-align:center; padding: 2.5rem; color: var(--text-muted);"><div class="spinner sm" style="margin: 0 auto 0.5rem auto;"></div>Loading Meta Ads campaigns & real-time analytics...</td></tr>`;
+        const grid = document.getElementById('ads-cards-grid');
+        if (grid) {
+            grid.innerHTML = `<div style="grid-column:1/-1; text-align:center; padding:2.5rem; color:var(--text-muted);"><div class="spinner sm" style="margin:0 auto 0.5rem auto;"></div>Loading Smart Ads &amp; WABA integration status...</div>`;
         }
 
         try {
-            const res = await apiFetch(`/api/ads?company_id=${coId}`);
-            const data = await res.json();
+            const [listRes, assetsRes] = await Promise.all([
+                apiFetch(`/api/ads?company_id=${coId}`),
+                apiFetch(`/api/ads?action=assets&company_id=${coId}`)
+            ]);
 
+            if (assetsRes && assetsRes.ok) {
+                const assetsData = await assetsRes.json();
+                if (assetsData && assetsData.success) {
+                    adsAssets = assetsData;
+                    applyAutoIntegrationDefaults(assetsData);
+                    renderIntegrationViews();
+                }
+            }
+
+            const data = await listRes.json();
             if (data && data.success) {
                 adsList = data.ads || [];
                 window.adsList = adsList;
-
-                // Update Executive KPI Cards
                 const s = data.summary || {};
-                if (summarySpend) summarySpend.textContent = `₹${(s.total_spend || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-                if (summaryClicks) summaryClicks.textContent = `${(s.total_clicks || 0).toLocaleString('en-IN')} clicks`;
-                if (summaryLeads) summaryLeads.textContent = `${(s.total_inbound_leads || 0).toLocaleString('en-IN')} leads`;
-                if (summaryConverted) summaryConverted.textContent = `${s.total_sales_converted || 0} (${s.overall_conversion_rate || 0}%)`;
-                if (summaryRoas) summaryRoas.textContent = `${s.overall_roas || 0}x ROAS`;
 
-                // Update Billing Account Health
-                updateBillingHealthBanner();
+                setText('ad-metric-campaigns', String(s.total_campaigns ?? adsList.length));
+                setText('ad-metric-views', Number(s.total_impressions || 0).toLocaleString('en-IN'));
+                setText('ad-metric-clicks', Number(s.total_clicks || 0).toLocaleString('en-IN'));
+                setText('ad-metric-spend', `₹${Number(s.total_spend || 0).toLocaleString('en-IN')}`);
+                setText('ad-metric-leads', `${Number(s.total_inbound_leads || 0).toLocaleString('en-IN')} leads`);
+                setText('ad-metric-converted', `${s.total_sales_converted || 0} (${s.overall_conversion_rate || 0}%)`);
+                setText('ad-metric-roas', `${s.overall_roas || 0}x ROAS`);
 
-                renderAdsTable(adsList);
-            } else {
-                if (container) container.innerHTML = `<tr><td colspan="8" style="text-align:center; padding: 2rem; color: var(--error);">Failed to load ads: ${escapeHTML(data.error || 'Server error')}</td></tr>`;
+                renderAdsCards(adsList);
+            } else if (grid) {
+                grid.innerHTML = `<div style="grid-column:1/-1; padding:1.5rem; color:var(--error);">Failed to load ads: ${escapeHTML(data?.error || 'Server error')}</div>`;
             }
-        } catch(err) {
-            console.error('Error loading ads:', err);
-            if (container) container.innerHTML = `<tr><td colspan="8" style="text-align:center; padding: 2rem; color: var(--error);">Error connecting to Meta Ads API: ${escapeHTML(err.message)}</td></tr>`;
+        } catch (err) {
+            console.error('loadAds error:', err);
+            if (grid) {
+                grid.innerHTML = `<div style="grid-column:1/-1; padding:1.5rem; color:var(--error);">Error connecting to Smart Ads API: ${escapeHTML(err.message)}</div>`;
+            }
         }
     }
     window.loadAds = loadAds;
 
-    function updateBillingHealthBanner() {
-        const banner = document.getElementById('ads-billing-status-banner');
-        if (!banner) return;
-        banner.innerHTML = `
-            <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:1rem; width:100%;">
-                <div style="display:flex; align-items:center; gap:0.9rem;">
-                    <div style="width:42px; height:42px; border-radius:10px; background:rgba(16,185,129,0.15); display:flex; align-items:center; justify-content:center; color:#10b981; font-size:1.35rem; flex-shrink:0;">💳</div>
-                    <div>
-                        <div style="font-weight:700; font-size:0.95rem; color:var(--text-main); display:flex; align-items:center; gap:0.6rem; flex-wrap:wrap;">
-                            <span>Direct Meta Ad Billing: Active</span>
-                            <span style="background:rgba(16,185,129,0.2); color:#10b981; font-size:0.68rem; padding:2px 8px; border-radius:10px; font-weight:800;">0% Platform Fees</span>
-                            <span style="background:rgba(59,130,246,0.15); color:#3b82f6; font-size:0.68rem; padding:2px 8px; border-radius:10px; font-weight:700;">Zero Commission &bull; Your Rules</span>
+    function setText(id, val) {
+        const el = document.getElementById(id);
+        if (el) el.textContent = val;
+    }
+
+    function applyAutoIntegrationDefaults(assets) {
+        if (!assets) return;
+        const integ = assets.integration || {};
+        currentAdForm.ad_account_id = integ.ad_account_id || (assets.ad_accounts?.[0]?.id) || 'act_default';
+        currentAdForm.page_id = integ.page_id || (assets.pages?.[0]?.id) || 'page_default';
+        currentAdForm.page_name = integ.page_name || (assets.pages?.[0]?.name) || 'Business Page';
+        currentAdForm.instagram_actor_id = integ.instagram_actor_id || '';
+        currentAdForm.whatsapp_phone_number = integ.whatsapp_phone || (assets.waba_numbers?.[0]?.display_phone_number) || '';
+        currentAdForm.whatsapp_phone_number_id = integ.whatsapp_phone_number_id || (assets.waba_numbers?.[0]?.phone_number_id) || '';
+        discoveredPages = assets.pages || [];
+    }
+
+    function renderIntegrationViews() {
+        const assets = adsAssets || {};
+        const integ = assets.integration || {};
+        const isConnected = Boolean(integ.is_connected);
+        const isAutoWaba = Boolean(assets.waba_active && integ.connection_source === 'active_waba');
+
+        // 1. Topbar badge
+        const badge = document.getElementById('smart-ads-connection-badge');
+        if (badge) {
+            if (isAutoWaba) {
+                badge.classList.remove('pending');
+                badge.textContent = `✅ Active WABA Auto-Linked (${integ.whatsapp_phone || 'Verified'})`;
+            } else if (isConnected) {
+                badge.classList.remove('pending');
+                badge.textContent = `✅ Connected: ${integ.page_name || 'Facebook Page'}`;
+            } else {
+                badge.classList.add('pending');
+                badge.textContent = '⚡ Connect Facebook Page';
+            }
+        }
+
+        // 2. Dashboard status banner
+        const dashBanner = document.getElementById('ads-auto-status-banner');
+        if (dashBanner) {
+            if (isAutoWaba) {
+                dashBanner.innerHTML = `
+                    <div style="display:flex; align-items:center; justify-content:space-between; gap:0.75rem; flex-wrap:wrap; padding:0.75rem 1rem; border-radius:10px; background:rgba(16,185,129,0.1); border:1px solid rgba(16,185,129,0.3); font-size:0.82rem;">
+                        <div>
+                            <strong style="color:#10b981;">✅ Active WABA Detected — Facebook &amp; WhatsApp Automatically Linked:</strong>
+                            <span style="color:var(--text-main);">Using <b>${escapeHTML(integ.page_name || 'Business Account')}</b> &amp; WhatsApp <b>${escapeHTML(integ.whatsapp_phone || '')}</b>. Ready to publish in 3 steps!</span>
                         </div>
-                        <div style="font-size:0.78rem; color:var(--text-muted); margin-top:3px; line-height:1.4;">
-                            We connect you directly to Meta for billing. No wallet recharges, no platform markup, no credits, and no advance payments for credits — that is your freedom!
+                        <a href="javascript:void(0)" onclick="switchAdTab('integrations')" class="smart-action-link">Manage Page / Switch &rarr;</a>
+                    </div>
+                `;
+            } else if (isConnected) {
+                dashBanner.innerHTML = `
+                    <div style="display:flex; align-items:center; justify-content:space-between; gap:0.75rem; flex-wrap:wrap; padding:0.75rem 1rem; border-radius:10px; background:rgba(16,185,129,0.08); border:1px solid rgba(16,185,129,0.25); font-size:0.82rem;">
+                        <div>
+                            <strong style="color:#10b981;">✅ Facebook Page Linked:</strong>
+                            <span>${escapeHTML(integ.page_name || '')} ${integ.whatsapp_phone ? `&bull; WhatsApp: <b>${escapeHTML(integ.whatsapp_phone)}</b>` : ''}</span>
+                        </div>
+                        <a href="javascript:void(0)" onclick="switchAdTab('integrations')" class="smart-action-link">Settings &rarr;</a>
+                    </div>
+                `;
+            } else {
+                dashBanner.innerHTML = `
+                    <div style="display:flex; align-items:center; justify-content:space-between; gap:0.75rem; flex-wrap:wrap; padding:0.8rem 1rem; border-radius:10px; background:rgba(245,158,11,0.1); border:1px solid rgba(245,158,11,0.3); font-size:0.82rem;">
+                        <div>
+                            <strong style="color:#f59e0b;">⚡ Connect Facebook Page &amp; WhatsApp:</strong>
+                            <span>Link your Facebook Page (or activate WABA) in 1 click to run WhatsApp Smart Ads.</span>
+                        </div>
+                        <button type="button" class="smart-btn-primary-sm" onclick="switchAdTab('integrations'); startFacebookIntegrationFlow();">
+                            Link Facebook Page
+                        </button>
+                    </div>
+                `;
+            }
+        }
+
+        // 3. Integrations tab
+        const wabaBanner = document.getElementById('integrations-waba-banner');
+        const connectCard = document.getElementById('integrations-connect-card');
+        const connectedCard = document.getElementById('integrations-connected-card');
+
+        if (wabaBanner) {
+            if (assets.waba_active) {
+                wabaBanner.innerHTML = `
+                    <div style="padding:0.85rem 1rem; border-radius:10px; background:rgba(16,185,129,0.1); border:1px solid rgba(16,185,129,0.3); font-size:0.84rem; color:var(--text-main);">
+                        <strong style="color:#10b981;">✅ Active WABA Found:</strong>
+                        Your verified WhatsApp Business Account (${escapeHTML(integ.whatsapp_phone || 'Active')}) is automatically linked for Smart Ads. You can optionally switch to a specific Facebook Page below.
+                    </div>
+                `;
+            } else {
+                wabaBanner.innerHTML = '';
+            }
+        }
+
+        if (connectCard && connectedCard) {
+            if (isConnected) {
+                connectCard.style.display = 'none';
+                connectedCard.style.display = 'block';
+                setText('int-fb-page-name', integ.page_name || 'Connected Facebook Page');
+                setText('int-fb-source-badge', isAutoWaba ? 'Auto-Linked via Active WABA' : 'Successful');
+                const avatar = document.getElementById('int-fb-avatar');
+                if (avatar && integ.page_name) avatar.textContent = integ.page_name.trim().charAt(0).toUpperCase();
+
+                setText('int-wa-phone-display', integ.whatsapp_phone || 'Not linked yet');
+                const wabaPill = document.getElementById('int-wa-waba-pill');
+                if (wabaPill) wabaPill.style.display = assets.waba_active ? 'inline-block' : 'none';
+
+                const igBadge = document.getElementById('int-ig-connected-badge');
+                if (igBadge) {
+                    if (integ.instagram_username) {
+                        igBadge.style.display = 'block';
+                        igBadge.textContent = `✅ Connected Instagram: @${integ.instagram_username}`;
+                    } else {
+                        igBadge.style.display = 'none';
+                    }
+                }
+            } else {
+                connectCard.style.display = 'block';
+                connectedCard.style.display = 'none';
+            }
+        }
+
+        renderWizardLinkedStrip();
+    }
+
+    function renderWizardLinkedStrip() {
+        const strip = document.getElementById('wizard-linked-strip');
+        if (!strip) return;
+        const integ = adsAssets?.integration || {};
+        if (integ.is_connected) {
+            const sourceTag = (adsAssets?.waba_active && integ.connection_source === 'active_waba')
+                ? '<span class="smart-waba-pill">Auto-used from Active WABA</span>'
+                : '<span class="smart-waba-pill">Connected</span>';
+            strip.innerHTML = `
+                <div style="display:flex; align-items:center; gap:0.75rem; flex-wrap:wrap;">
+                    <span>📘 Page: <b>${escapeHTML(integ.page_name || 'Business Page')}</b></span>
+                    <span>💬 WhatsApp: <b>${escapeHTML(integ.whatsapp_phone || 'Verified WABA')}</b></span>
+                    ${sourceTag}
+                </div>
+                <a href="javascript:void(0)" onclick="switchAdTab('integrations')" class="smart-action-link">Change Account</a>
+            `;
+        } else {
+            strip.innerHTML = `
+                <div style="color:#f59e0b; font-weight:600;">
+                    ⚠️ Connect a Facebook Page so your ad can publish on Facebook &amp; Instagram.
+                </div>
+                <button type="button" class="smart-btn-primary-sm" onclick="startFacebookIntegrationFlow()">
+                    Link Facebook Page
+                </button>
+            `;
+        }
+    }
+
+    // =========================================================================
+    // 2. RECENT ADS CARDS / DEMO PREVIEW & FILTERING
+    // =========================================================================
+    function formatShortDate(dateInput) {
+        if (!dateInput) return '';
+        const d = new Date(dateInput);
+        if (isNaN(d.getTime())) return '';
+        return d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+    }
+
+    function renderAdsCards(ads) {
+        const grid = document.getElementById('ads-cards-grid');
+        const titleEl = document.getElementById('ads-recent-title');
+        const filterBar = document.getElementById('ads-filter-bar');
+        const heroCta = document.getElementById('ads-hero-cta');
+        if (!grid) return;
+
+        if (heroCta) {
+            heroCta.textContent = (!ads || ads.length === 0) ? 'Create My First Ad Now' : '+ Create New Ad';
+        }
+
+        if (!ads || ads.length === 0) {
+            if (titleEl) titleEl.textContent = 'How ads report will look';
+            if (filterBar) filterBar.style.display = 'none';
+            grid.innerHTML = `
+                <div class="smart-recent-card">
+                    <div class="smart-recent-card-top">
+                        <div>
+                            <div style="font-weight:800; font-size:0.98rem; color:var(--text-main);">Whatsapp (Sample Campaign)</div>
+                            <div style="font-size:0.78rem; color:#d97706; font-weight:600; margin-top:2px;">7-Day Starter Preview</div>
+                        </div>
+                        <span class="smart-stage-badge paused">Demo Ad</span>
+                    </div>
+                    <div style="display:grid; grid-template-columns:1fr 1fr; gap:1rem; padding-top:0.5rem; border-top:1px solid var(--border);">
+                        <div>
+                            <div style="font-size:1.3rem; font-weight:800; color:var(--text-main);">15,676</div>
+                            <div style="font-size:0.72rem; color:var(--text-muted); font-weight:700;">AD VIEWS</div>
+                        </div>
+                        <div>
+                            <div style="font-size:1.3rem; font-weight:800; color:var(--primary);">105</div>
+                            <div style="font-size:0.72rem; color:var(--text-muted); font-weight:700;">CLICKS &amp; LEADS</div>
                         </div>
                     </div>
                 </div>
-                <div style="display:flex; align-items:center; gap:0.6rem; flex-wrap:wrap;">
-                    <a href="https://developers.facebook.com/documentation/business-messaging/whatsapp/pricing#rate-cards" target="_blank" rel="noopener noreferrer" class="btn secondary sm" style="font-size:0.75rem; gap:4px; text-decoration:none; font-weight:600;">
-                        Official Meta Rate Cards ↗
-                    </a>
-                    <a href="https://adsmanager.facebook.com/adsmanager/manage/billing" target="_blank" rel="noopener noreferrer" class="btn secondary sm" style="font-size:0.75rem; gap:4px; text-decoration:none; font-weight:600;">
-                        Manage Card / UPI on Meta ↗
-                    </a>
+            `;
+            return;
+        }
+
+        if (titleEl) titleEl.textContent = 'Recent Ads';
+        if (filterBar) filterBar.style.display = 'flex';
+
+        grid.innerHTML = ads.map(ad => {
+            const isPaused = ad.status === 'PAUSED';
+            const stage = ad.review_stage || (ad.meta_ad_id && !String(ad.meta_ad_id).startsWith('meta_ad_') ? 'running' : 'ready_to_publish');
+            let stageLabel = 'Ready to Publish';
+            let badgeCls = 'ready';
+            if (isPaused) { stageLabel = 'Paused'; badgeCls = 'paused'; }
+            else if (stage === 'requirement_pending') { stageLabel = 'Requirement Pending'; badgeCls = 'pending'; }
+            else if (stage === 'in_review') { stageLabel = 'In Review'; badgeCls = 'pending'; }
+            else if (stage === 'running' || (ad.impressions || 0) > 0) { stageLabel = 'Running'; badgeCls = 'running'; }
+
+            const startStr = formatShortDate(ad.created_at);
+            const endStr = formatShortDate(ad.end_date);
+            const durationText = ad.end_date ? `${startStr} to ${endStr}` : `Duration: ${ad.duration_days || 17} days`;
+            const remaining = parseFloat(ad.remaining_budget ?? ad.total_budget ?? 0);
+
+            const isLiveMetrics = stageLabel === 'Running';
+            const bodyHtml = isLiveMetrics ? `
+                <div style="display:flex; gap:1rem; align-items:center;">
+                    <div style="width:68px; height:68px; border-radius:12px; background:var(--bg-surface); border:1px solid var(--border); overflow:hidden; display:flex; align-items:center; justify-content:center; flex-shrink:0;">
+                        ${ad.media_url ? `<img src="${escapeHTML(ad.media_url)}" style="width:100%; height:100%; object-fit:cover;" alt="Ad"/>` : '<span style="font-size:1.8rem;">📢</span>'}
+                    </div>
+                    <div style="flex:1; display:grid; grid-template-columns:1fr 1fr; gap:0.55rem 1rem;">
+                        <div>
+                            <div style="font-weight:800; font-size:0.95rem;">${Number(ad.impressions || 0).toLocaleString('en-IN')}</div>
+                            <div style="font-size:0.68rem; color:var(--text-muted); font-weight:700;">AD VIEWS</div>
+                        </div>
+                        <div>
+                            <div style="font-weight:800; font-size:0.95rem;">${Number(ad.clicks || 0).toLocaleString('en-IN')}</div>
+                            <div style="font-size:0.68rem; color:var(--text-muted); font-weight:700;">CLICKS</div>
+                        </div>
+                        <div>
+                            <div style="font-weight:800; font-size:0.95rem;">₹${remaining.toLocaleString('en-IN')}</div>
+                            <div style="font-size:0.68rem; color:var(--text-muted); font-weight:700;">BUDGET</div>
+                        </div>
+                        <div>
+                            <div style="font-weight:800; font-size:0.9rem;">📘 📸</div>
+                            <div style="font-size:0.68rem; color:var(--text-muted); font-weight:700;">PLATFORM</div>
+                        </div>
+                    </div>
+                </div>
+            ` : `
+                <div class="smart-progress-track">
+                    <div class="smart-progress-line"></div>
+                    <div class="smart-progress-node ${stage === 'requirement_pending' ? 'current' : 'done'}">
+                        <span class="smart-progress-dot"></span>
+                        <span>Requirement<br>Pending</span>
+                    </div>
+                    <div class="smart-progress-node ${stage === 'ready_to_publish' ? 'current' : (stage === 'in_review' ? 'done' : '')}">
+                        <span class="smart-progress-dot"></span>
+                        <span>Ready to<br>Publish</span>
+                    </div>
+                    <div class="smart-progress-node ${stage === 'in_review' ? 'current' : ''}">
+                        <span class="smart-progress-dot"></span>
+                        <span>In<br>Review</span>
+                    </div>
+                </div>
+                <div style="font-size:0.78rem; color:var(--text-muted);">
+                    ${stage === 'requirement_pending' ? 'Custom creative design requested — upload media or await designer output.' : 'Your ad is ready &amp; linked with WhatsApp Click-to-Chat.'}
+                </div>
+            `;
+
+            return `
+                <div class="smart-recent-card">
+                    <div class="smart-recent-card-top">
+                        <div style="min-width:0;">
+                            <div style="font-weight:800; font-size:0.96rem; color:var(--text-main); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
+                                ${escapeHTML(ad.name)}
+                            </div>
+                            <div style="font-size:0.76rem; color:#d97706; font-weight:600; margin-top:2px;">
+                                ${escapeHTML(durationText)} &bull; ${ad.duration_days || 17} days
+                            </div>
+                        </div>
+                        <span class="smart-stage-badge ${badgeCls}">${stageLabel}</span>
+                    </div>
+                    ${bodyHtml}
+                    <div style="display:flex; align-items:center; justify-content:space-between; gap:0.6rem; padding-top:0.55rem; border-top:1px solid var(--border);">
+                        <button type="button" class="btn secondary sm" onclick="openExtendAdModal(${ad.id})" style="font-size:0.76rem;">
+                            Extend Ad
+                        </button>
+                        <button type="button" class="smart-btn-primary-sm" onclick="openAdDetail(${ad.id})">
+                            See Details &rsaquo;
+                        </button>
+                    </div>
+                </div>
+            `;
+        }).join('');
+    }
+
+    function filterAdsTable() {
+        const q = (document.getElementById('ads-search-input')?.value || '').toLowerCase().trim();
+        const st = document.getElementById('ads-status-filter')?.value || 'ALL';
+        const filtered = (adsList || []).filter(ad => {
+            const matchQ = !q || (ad.name || '').toLowerCase().includes(q) || String(ad.meta_ad_id || '').includes(q);
+            const matchS = st === 'ALL' || ad.status === st;
+            return matchQ && matchS;
+        });
+        renderAdsCards(filtered);
+    }
+    window.filterAdsTable = filterAdsTable;
+
+    // =========================================================================
+    // 3. 3-STEP WIZARD FLOW (01 PACKAGE -> 02 MEDIA -> 03 AUDIENCE)
+    // =========================================================================
+    function openCreateAdModal() {
+        currentAdForm = createDefaultForm();
+        if (adsAssets) applyAutoIntegrationDefaults(adsAssets);
+
+        // Reset DOM inputs
+        const nameIn = document.getElementById('ad-form-name');
+        if (nameIn) nameIn.value = '';
+        const budgetIn = document.getElementById('ad-form-budget');
+        if (budgetIn) budgetIn.value = String(PACKAGES.growth.daily);
+        const capIn = document.getElementById('ad-form-primary-text');
+        if (capIn) capIn.value = currentAdForm.primary_text;
+        const iceIn = document.getElementById('ad-form-icebreaker');
+        if (iceIn) iceIn.value = currentAdForm.icebreaker_message;
+        const panCheck = document.getElementById('ad-pan-india-check');
+        if (panCheck) panCheck.checked = true;
+
+        clearSelectedAdMedia();
+        selectAdPackage('growth');
+        selectAdGender('ALL');
+        renderTargetAreasChips();
+        updateEstimatedAudience();
+
+        // Ensure #view-ads is active if called from another view
+        const adsView = document.getElementById('view-ads');
+        if (adsView && !adsView.classList.contains('active') && typeof window.switchView === 'function') {
+            window.switchView('ads');
+        }
+
+        switchAdTab('create');
+        setAdStep(1);
+    }
+    window.openCreateAdModal = openCreateAdModal;
+
+    function closeCreateAdModal() {
+        switchAdTab('dashboard');
+    }
+    window.closeCreateAdModal = closeCreateAdModal;
+
+    function setAdStep(step) {
+        currentAdStep = Math.max(1, Math.min(3, step));
+        setText('wizard-step-title', STEP_TITLES[currentAdStep]);
+
+        for (let i = 1; i <= 3; i++) {
+            const bodyEl = document.getElementById(`wizard-step-${i}`);
+            if (bodyEl) bodyEl.style.display = (i === currentAdStep) ? 'block' : 'none';
+
+            const circleEl = document.getElementById(`wizard-step-num-${i}`);
+            if (circleEl) {
+                circleEl.classList.toggle('active', i === currentAdStep);
+                circleEl.classList.toggle('completed', i < currentAdStep);
+            }
+            if (i < 3) {
+                const lineEl = document.getElementById(`wizard-step-line-${i}`);
+                if (lineEl) lineEl.classList.toggle('completed', i < currentAdStep);
+            }
+        }
+
+        const btnPrev = document.getElementById('wizard-btn-prev');
+        const btnNext = document.getElementById('wizard-btn-next');
+        const btnLaunch = document.getElementById('wizard-btn-launch');
+        if (btnPrev) btnPrev.style.display = currentAdStep > 1 ? 'inline-flex' : 'none';
+        if (btnNext) btnNext.style.display = currentAdStep < 3 ? 'inline-flex' : 'none';
+        if (btnLaunch) btnLaunch.style.display = currentAdStep === 3 ? 'inline-flex' : 'none';
+    }
+    window.setAdStep = setAdStep;
+
+    function nextAdStep() {
+        if (currentAdStep === 1) {
+            const nameVal = (document.getElementById('ad-form-name')?.value || '').trim();
+            if (nameVal) currentAdForm.name = nameVal;
+            const bVal = parseFloat(document.getElementById('ad-form-budget')?.value || currentAdForm.daily_budget);
+            if (!isNaN(bVal) && bVal >= 100) {
+                currentAdForm.daily_budget = bVal;
+            }
+        } else if (currentAdStep === 2) {
+            if (!currentAdForm.media_url && !currentAdForm.custom_design_requested) {
+                toast('Please upload an image/video, pick from Media Library, or select Request Custom Design.', 'warning');
+                return;
+            }
+            currentAdForm.primary_text = (document.getElementById('ad-form-primary-text')?.value || '').trim() || currentAdForm.primary_text;
+            currentAdForm.icebreaker_message = (document.getElementById('ad-form-icebreaker')?.value || '').trim() || currentAdForm.icebreaker_message;
+            currentAdForm.custom_design_notes = (document.getElementById('ad-custom-design-notes')?.value || '').trim();
+        }
+        if (currentAdStep < 3) setAdStep(currentAdStep + 1);
+    }
+    window.nextAdStep = nextAdStep;
+
+    function prevAdStep() {
+        if (currentAdStep > 1) setAdStep(currentAdStep - 1);
+    }
+    window.prevAdStep = prevAdStep;
+
+    // Step 1 helpers
+    function selectAdPackage(pkgId) {
+        const pkg = PACKAGES[pkgId] || PACKAGES.growth;
+        currentAdForm.package_id = pkg.id;
+        currentAdForm.package_name = pkg.name;
+        currentAdForm.duration_days = pkg.days;
+        currentAdForm.total_budget = pkg.total;
+        currentAdForm.daily_budget = pkg.daily;
+
+        Object.keys(PACKAGES).forEach(k => {
+            const card = document.getElementById(`pkg-card-${k}`);
+            if (!card) return;
+            const isSel = k === pkg.id;
+            card.classList.toggle('selected', isSel);
+            const btn = card.querySelector('.pkg-choose-btn');
+            if (btn) btn.textContent = isSel ? 'Selected' : 'Choose Plan';
+        });
+
+        const budgetIn = document.getElementById('ad-form-budget');
+        if (budgetIn) budgetIn.value = String(pkg.daily);
+    }
+    window.selectAdPackage = selectAdPackage;
+
+    function onCustomDailyBudgetInput(val) {
+        const num = parseFloat(val);
+        if (!isNaN(num) && num >= 100) {
+            currentAdForm.daily_budget = num;
+            currentAdForm.total_budget = Math.round(num * (currentAdForm.duration_days || 17));
+        }
+    }
+    window.onCustomDailyBudgetInput = onCustomDailyBudgetInput;
+
+    // Step 2 helpers
+    function toggleCustomDesign() {
+        currentAdForm.custom_design_requested = !currentAdForm.custom_design_requested;
+        const card = document.getElementById('ad-custom-design-card');
+        const noteBox = document.getElementById('ad-custom-design-note-box');
+        const btn = document.getElementById('btn-request-custom-design');
+        if (card) card.classList.toggle('active', currentAdForm.custom_design_requested);
+        if (noteBox) noteBox.style.display = currentAdForm.custom_design_requested ? 'block' : 'none';
+        if (btn) btn.textContent = currentAdForm.custom_design_requested ? '✓ Custom Design Selected' : 'Request Custom Design';
+    }
+    window.toggleCustomDesign = toggleCustomDesign;
+
+    async function handleAdMediaUpload(event) {
+        const file = event?.target?.files?.[0];
+        if (!file) return;
+
+        if (file.size > 20 * 1024 * 1024) {
+            toast('File exceeds 20 MB maximum size. Please pick a smaller image or video.', 'error');
+            event.target.value = '';
+            return;
+        }
+
+        const isVideo = file.type.startsWith('video') || file.name.toLowerCase().endsWith('.mp4');
+        currentAdForm.media_type = isVideo ? 'video' : 'image';
+        setText('ad-upload-status-text', `Loading ${file.name}...`);
+
+        const reader = new FileReader();
+        reader.onload = async (e) => {
+            const dataUrl = e.target.result;
+            currentAdForm.media_url = dataUrl;
+            renderAdMediaPreview(dataUrl, isVideo, file.name);
+            setText('ad-upload-status-text', `✅ Ready: ${file.name}`);
+
+            // Best-effort sync to Workspace Media Library if file <= 16 MB
+            if (file.size <= 16 * 1024 * 1024) {
+                try {
+                    await apiFetch('/api/media', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            name: file.name,
+                            type: isVideo ? 'video' : 'image',
+                            file_url: isVideo ? null : dataUrl,
+                            company_id: getActiveCompanyId()
+                        })
+                    });
+                } catch (err) {}
+            }
+        };
+        reader.readAsDataURL(file);
+    }
+    window.handleAdMediaUpload = handleAdMediaUpload;
+
+    function renderAdMediaPreview(url, isVideo, label = '') {
+        const box = document.getElementById('ad-uploaded-preview-box');
+        const inner = document.getElementById('ad-uploaded-preview-inner');
+        if (!box || !inner) return;
+        box.style.display = 'block';
+        inner.innerHTML = isVideo
+            ? `<video src="${escapeHTML(url)}" controls></video><div style="text-align:center; font-size:0.75rem; color:var(--text-muted); margin-top:4px;">${escapeHTML(label)}</div>`
+            : `<img src="${escapeHTML(url)}" alt="${escapeHTML(label || 'Ad creative')}" />`;
+    }
+
+    function clearSelectedAdMedia() {
+        currentAdForm.media_url = '';
+        currentAdForm.media_type = 'image';
+        const box = document.getElementById('ad-uploaded-preview-box');
+        if (box) box.style.display = 'none';
+        const input = document.getElementById('ad-media-file-input');
+        if (input) input.value = '';
+        setText('ad-upload-status-text', '');
+    }
+    window.clearSelectedAdMedia = clearSelectedAdMedia;
+
+    async function openAdMediaPickerModal() {
+        openSmartModal('ad-media-picker-modal');
+        const grid = document.getElementById('ad-media-picker-grid');
+        if (!grid) return;
+        grid.innerHTML = `<div style="grid-column:1/-1; text-align:center; padding:1.5rem; color:var(--text-muted);">Loading Media Library...</div>`;
+        try {
+            const res = await apiFetch('/api/media');
+            const list = await res.json();
+            const items = Array.isArray(list) ? list.filter(m => m.file_url) : [];
+            pickerMediaItems = items;
+            if (items.length === 0) {
+                grid.innerHTML = `<div style="grid-column:1/-1; text-align:center; padding:1.5rem; color:var(--text-muted);">No image/video thumbnails in Media Library yet. Upload a file directly!</div>`;
+                return;
+            }
+            grid.innerHTML = items.map((m, idx) => `
+                <div style="border:1px solid var(--border); border-radius:10px; overflow:hidden; cursor:pointer; background:var(--bg-surface);"
+                    onclick="pickLibraryMediaByIndex(${idx})">
+                    <img src="${escapeHTML(m.file_url)}" style="width:100%; height:105px; object-fit:cover; display:block;" alt="${escapeHTML(m.name)}" />
+                    <div style="padding:0.4rem 0.5rem; font-size:0.72rem; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHTML(m.name)}</div>
+                </div>
+            `).join('');
+        } catch (e) {
+            grid.innerHTML = `<div style="grid-column:1/-1; color:var(--error);">Failed to load media: ${escapeHTML(e.message)}</div>`;
+        }
+    }
+    window.openAdMediaPickerModal = openAdMediaPickerModal;
+
+    function pickLibraryMediaByIndex(idx) {
+        const m = pickerMediaItems[idx];
+        if (!m || !m.file_url) return;
+        currentAdForm.media_url = m.file_url;
+        currentAdForm.media_type = (m.type === 'video') ? 'video' : 'image';
+        renderAdMediaPreview(m.file_url, currentAdForm.media_type === 'video', m.name || 'Media');
+        setText('ad-upload-status-text', `✅ Selected from Library: ${m.name || 'Media'}`);
+        closeSmartModal('ad-media-picker-modal');
+    }
+    window.pickLibraryMediaByIndex = pickLibraryMediaByIndex;
+
+    // Step 3 helpers
+    function selectAdGender(gender) {
+        currentAdForm.targeting.gender = gender;
+        document.querySelectorAll('.smart-gender-pill').forEach(btn => {
+            btn.classList.toggle('active', btn.getAttribute('data-gender') === gender);
+        });
+        updateEstimatedAudience();
+    }
+    window.selectAdGender = selectAdGender;
+
+    function togglePanIndia(checked) {
+        currentAdForm.targeting.pan_india = Boolean(checked);
+        if (checked) {
+            currentAdForm.targeting.target_areas = [];
+            renderTargetAreasChips();
+        }
+        updateEstimatedAudience();
+    }
+    window.togglePanIndia = togglePanIndia;
+
+    function addTargetArea() {
+        const input = document.getElementById('ad-target-area-input');
+        const val = (input?.value || '').trim();
+        if (!val) return;
+        if (!currentAdForm.targeting.target_areas.includes(val)) {
+            currentAdForm.targeting.target_areas.push(val);
+        }
+        currentAdForm.targeting.pan_india = false;
+        const panCheck = document.getElementById('ad-pan-india-check');
+        if (panCheck) panCheck.checked = false;
+        if (input) input.value = '';
+        renderTargetAreasChips();
+        updateEstimatedAudience();
+    }
+    window.addTargetArea = addTargetArea;
+
+    function removeTargetArea(idx) {
+        currentAdForm.targeting.target_areas.splice(idx, 1);
+        if (currentAdForm.targeting.target_areas.length === 0) {
+            currentAdForm.targeting.pan_india = true;
+            const panCheck = document.getElementById('ad-pan-india-check');
+            if (panCheck) panCheck.checked = true;
+        }
+        renderTargetAreasChips();
+        updateEstimatedAudience();
+    }
+    window.removeTargetArea = removeTargetArea;
+
+    function renderTargetAreasChips() {
+        const container = document.getElementById('ad-target-areas-chips');
+        if (!container) return;
+        const areas = currentAdForm.targeting.target_areas || [];
+        container.innerHTML = areas.map((a, idx) => `
+            <span class="smart-area-chip">
+                <span>📍 ${escapeHTML(a)}</span>
+                <button type="button" onclick="removeTargetArea(${idx})" aria-label="Remove">×</button>
+            </span>
+        `).join('');
+    }
+
+    function toggleTargetingSuggestion(btn, label) {
+        btn.classList.toggle('active');
+        const input = document.getElementById('ad-targeting-suggestions-input');
+        const activeLabels = Array.from(document.querySelectorAll('.smart-suggestion-chip.active')).map(el => el.textContent.trim());
+        currentAdForm.targeting.interests = activeLabels.join(', ');
+        if (input) input.value = currentAdForm.targeting.interests;
+    }
+    window.toggleTargetingSuggestion = toggleTargetingSuggestion;
+
+    function updateEstimatedAudience() {
+        const gender = currentAdForm.targeting.gender || 'ALL';
+        const isPanIndia = currentAdForm.targeting.pan_india || (currentAdForm.targeting.target_areas || []).length === 0;
+        let minCr = 60.6;
+        let maxCr = 71.3;
+        if (gender !== 'ALL') {
+            minCr = 29.4;
+            maxCr = 35.8;
+        }
+        if (isPanIndia) {
+            setText('ad-estimated-audience-size', `${minCr} Cr – ${maxCr} Cr`);
+        } else {
+            const count = currentAdForm.targeting.target_areas.length;
+            const minLakh = (count * (gender === 'ALL' ? 14.5 : 7.2)).toFixed(1);
+            const maxLakh = (count * (gender === 'ALL' ? 24.0 : 12.1)).toFixed(1);
+            setText('ad-estimated-audience-size', `${minLakh} Lakh – ${maxLakh} Lakh`);
+        }
+    }
+
+    // Launch Ad (Step 3 submit)
+    async function publishAd() {
+        if (!currentAdForm.targeting.pan_india && (!currentAdForm.targeting.target_areas || currentAdForm.targeting.target_areas.length === 0)) {
+            toast('Please select Pan India or add at least one Target Area.', 'warning');
+            return;
+        }
+
+        const sugIn = document.getElementById('ad-targeting-suggestions-input');
+        if (sugIn && sugIn.value.trim()) {
+            currentAdForm.targeting.interests = sugIn.value.trim();
+        }
+        const nameIn = document.getElementById('ad-form-name');
+        if (nameIn && nameIn.value.trim()) {
+            currentAdForm.name = nameIn.value.trim();
+        }
+
+        const btnLaunch = document.getElementById('wizard-btn-launch');
+        if (btnLaunch) {
+            btnLaunch.disabled = true;
+            btnLaunch.textContent = 'Launching Ad...';
+        }
+
+        try {
+            const payload = {
+                ...currentAdForm,
+                company_id: getActiveCompanyId()
+            };
+            const res = await apiFetch('/api/ads?action=create', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+            const data = await res.json();
+            if (data && data.success) {
+                setText('ad-thankyou-message', 'Your Smart Ad has been submitted! Customers clicking your ad on Facebook & Instagram will message you directly on WhatsApp.');
+                openSmartModal('ad-thankyou-modal');
+                await loadAds();
+            } else {
+                toast(data?.error || 'Failed to launch Smart Ad', 'error');
+            }
+        } catch (err) {
+            toast('Error launching ad: ' + err.message, 'error');
+        } finally {
+            if (btnLaunch) {
+                btnLaunch.disabled = false;
+                btnLaunch.textContent = '🚀 Launch Ad';
+            }
+        }
+    }
+    window.publishAd = publishAd;
+
+    function goToDashboardFromThankYou() {
+        closeSmartModal('ad-thankyou-modal');
+        switchAdTab('dashboard');
+    }
+    window.goToDashboardFromThankYou = goToDashboardFromThankYou;
+
+    // =========================================================================
+    // 4. FACEBOOK PAGE CONNECT + AUTO WABA INTEGRATION FLOW
+    // =========================================================================
+    function startFacebookIntegrationFlow() {
+        openSmartModal('fb-steps-modal');
+    }
+    window.startFacebookIntegrationFlow = startFacebookIntegrationFlow;
+
+    function continueFromFbSteps() {
+        closeSmartModal('fb-steps-modal');
+        const autoBox = document.getElementById('fb-modal-waba-auto-box');
+        if (autoBox) {
+            if (adsAssets && adsAssets.waba_active) {
+                autoBox.style.display = 'block';
+                const num = adsAssets.integration?.whatsapp_phone || adsAssets.waba_numbers?.[0]?.display_phone_number || '';
+                setText('fb-modal-waba-auto-desc', `Active WABA (${num}) found! Click below to automatically use its linked Facebook Business account & verified WhatsApp number.`);
+            } else {
+                autoBox.style.display = 'none';
+            }
+        }
+        renderFbPagesRadioList();
+        openSmartModal('fb-connect-modal');
+    }
+    window.continueFromFbSteps = continueFromFbSteps;
+
+    async function useActiveWabaAccount() {
+        const wabaPage = (adsAssets?.pages && adsAssets.pages[0]) || { id: 'waba_auto', name: adsAssets?.waba_business_name || 'Official WABA Business' };
+        const wabaPhone = adsAssets?.integration?.whatsapp_phone || adsAssets?.waba_numbers?.[0]?.display_phone_number || '';
+        selectedFbPage = wabaPage;
+        try {
+            const res = await apiFetch('/api/ads?action=save-integration', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    company_id: getActiveCompanyId(),
+                    page_id: wabaPage.id,
+                    page_name: wabaPage.name,
+                    instagram_actor_id: wabaPage.instagram_actor_id || null,
+                    instagram_username: wabaPage.instagram_username || null,
+                    ad_account_id: adsAssets?.ad_accounts?.[0]?.id || 'act_default',
+                    whatsapp_phone: wabaPhone
+                })
+            });
+            const data = await res.json();
+            if (data.success) {
+                closeSmartModal('fb-connect-modal');
+                setText('ad-thankyou-message', 'Your active WABA Facebook Business account & WhatsApp number have been automatically linked!');
+                openSmartModal('ad-thankyou-modal');
+                await loadAds();
+            } else {
+                toast(data.error || 'Failed to link WABA account', 'error');
+            }
+        } catch (err) {
+            toast('Error linking WABA account: ' + err.message, 'error');
+        }
+    }
+    window.useActiveWabaAccount = useActiveWabaAccount;
+
+    function triggerFacebookOAuth() {
+        const appId = adsAssets?.meta_app_id;
+        if (!appId) {
+            const details = document.getElementById('fb-manual-token-details');
+            if (details) details.open = true;
+            toast('Meta App ID is not configured for popup OAuth on this domain. Use your Active WABA account above or paste a Meta Access Token below.', 'info');
+            return;
+        }
+
+        const redirectUri = `${window.location.origin}/index.html`;
+        const scopes = 'pages_show_list,pages_manage_ads,ads_management,whatsapp_business_management,business_management';
+        const oauthUrl = `https://www.facebook.com/v20.0/dialog/oauth?client_id=${encodeURIComponent(appId)}&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=token&scope=${encodeURIComponent(scopes)}`;
+
+        const popup = window.open(oauthUrl, 'inspenox_fb_oauth', 'width=600,height=700,scrollbars=yes');
+        if (!popup) {
+            toast('Popup blocked by browser. Please allow popups and try again.', 'warning');
+            return;
+        }
+
+        const timer = setInterval(async () => {
+            try {
+                if (popup.closed) {
+                    clearInterval(timer);
+                    return;
+                }
+                if (popup.location.origin === window.location.origin && popup.location.hash.includes('access_token=')) {
+                    const params = new URLSearchParams(popup.location.hash.replace(/^#/, ''));
+                    const token = params.get('access_token');
+                    popup.close();
+                    clearInterval(timer);
+                    if (token) {
+                        await handleVerifiedFbToken(token);
+                    }
+                }
+            } catch (e) {
+                // Cross-origin until redirect returns to same origin
+            }
+        }, 500);
+    }
+    window.triggerFacebookOAuth = triggerFacebookOAuth;
+
+    async function connectViaManualFbToken() {
+        const token = (document.getElementById('fb-manual-token-input')?.value || '').trim();
+        if (!token) {
+            toast('Please paste a valid Facebook / Meta access token.', 'warning');
+            return;
+        }
+        await handleVerifiedFbToken(token);
+    }
+    window.connectViaManualFbToken = connectViaManualFbToken;
+
+    async function handleVerifiedFbToken(token) {
+        try {
+            const res = await apiFetch('/api/ads?action=verify-fb-token', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ access_token: token, company_id: getActiveCompanyId() })
+            });
+            const data = await res.json();
+            if (!data.success) {
+                toast(data.error || 'Could not verify Facebook token', 'error');
+                return;
+            }
+            selectedFbUserToken = token;
+            if (Array.isArray(data.pages) && data.pages.length > 0) {
+                discoveredPages = data.pages;
+                selectedFbPage = data.pages[0];
+            }
+            if (Array.isArray(data.ad_accounts) && data.ad_accounts.length > 0) {
+                currentAdForm.ad_account_id = data.ad_accounts[0].id;
+            }
+            renderFbPagesRadioList();
+            toast(`Connected as ${data.fb_user?.name || 'Facebook User'}! Select your Page below.`, 'success');
+        } catch (err) {
+            toast('Token verification error: ' + err.message, 'error');
+        }
+    }
+
+    function renderFbPagesRadioList() {
+        const listEl = document.getElementById('fb-pages-radio-list');
+        if (!listEl) return;
+        const pages = discoveredPages && discoveredPages.length > 0 ? discoveredPages : (adsAssets?.pages || []);
+        if (!pages || pages.length === 0) {
+            listEl.innerHTML = `<div style="text-align:center; padding:1rem; font-size:0.8rem; color:var(--text-muted);">Click "Continue with Facebook" above to load your Facebook Pages.</div>`;
+            return;
+        }
+        if (!selectedFbPage) selectedFbPage = pages[0];
+        listEl.innerHTML = pages.map(p => {
+            const isSel = selectedFbPage && String(selectedFbPage.id) === String(p.id);
+            return `
+                <div class="smart-page-option ${isSel ? 'selected' : ''}" onclick="selectFbPageFromModal('${escapeHTML(p.id)}')">
+                    <input type="radio" name="fb-page-radio" ${isSel ? 'checked' : ''} style="accent-color:var(--primary);" />
+                    <div class="smart-fb-page-avatar" style="width:36px; height:36px; font-size:1rem;">${escapeHTML((p.name || 'P').charAt(0).toUpperCase())}</div>
+                    <div style="min-width:0; flex:1;">
+                        <div style="font-weight:700; font-size:0.88rem; color:var(--text-main);">${escapeHTML(p.name)}</div>
+                        <div style="font-size:0.74rem; color:var(--text-muted);">
+                            ${escapeHTML(p.category || 'Facebook Page')} ${p.instagram_username ? `&bull; @${escapeHTML(p.instagram_username)}` : ''}
+                        </div>
+                    </div>
+                </div>
+            `;
+        }).join('');
+    }
+
+    function selectFbPageFromModal(pageId) {
+        const pages = discoveredPages && discoveredPages.length > 0 ? discoveredPages : (adsAssets?.pages || []);
+        selectedFbPage = pages.find(p => String(p.id) === String(pageId)) || pages[0];
+        renderFbPagesRadioList();
+    }
+    window.selectFbPageFromModal = selectFbPageFromModal;
+
+    function confirmSelectedFbPage() {
+        closeSmartModal('fb-connect-modal');
+        openWaLinkModal();
+    }
+    window.confirmSelectedFbPage = confirmSelectedFbPage;
+
+    function openWaLinkModal() {
+        const pageName = selectedFbPage?.name || adsAssets?.integration?.page_name || 'Connected Facebook Page';
+        setText('wa-modal-page-name', pageName);
+
+        const phoneInput = document.getElementById('wa-modal-phone-input');
+        const autoNum = adsAssets?.integration?.whatsapp_phone || adsAssets?.waba_numbers?.[0]?.display_phone_number || '';
+        if (phoneInput) phoneInput.value = autoNum;
+
+        const badge = document.getElementById('wa-modal-waba-badge');
+        if (badge) badge.style.display = adsAssets?.waba_active ? 'inline-block' : 'none';
+
+        openSmartModal('wa-link-modal');
+    }
+    window.openWaLinkModal = openWaLinkModal;
+
+    async function saveWhatsAppFacebookLink() {
+        const phoneVal = (document.getElementById('wa-modal-phone-input')?.value || '').trim();
+        if (!phoneVal) {
+            toast('Please enter your Business WhatsApp Number.', 'warning');
+            return;
+        }
+        const page = selectedFbPage || (adsAssets?.pages?.[0]) || { id: 'page_default', name: 'Business Page' };
+        try {
+            const res = await apiFetch('/api/ads?action=save-integration', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    company_id: getActiveCompanyId(),
+                    page_id: page.id,
+                    page_name: page.name,
+                    page_access_token: page.access_token || null,
+                    user_access_token: selectedFbUserToken || null,
+                    instagram_actor_id: page.instagram_actor_id || null,
+                    instagram_username: page.instagram_username || null,
+                    ad_account_id: currentAdForm.ad_account_id || adsAssets?.ad_accounts?.[0]?.id || null,
+                    whatsapp_phone: phoneVal
+                })
+            });
+            const data = await res.json();
+            if (data.success) {
+                closeSmartModal('wa-link-modal');
+                setText('ad-thankyou-message', 'Your WhatsApp number has been linked to your Facebook page successfully.');
+                openSmartModal('ad-thankyou-modal');
+                await loadAds();
+            } else {
+                toast(data.error || 'Failed to save link', 'error');
+            }
+        } catch (err) {
+            toast('Error linking number: ' + err.message, 'error');
+        }
+    }
+    window.saveWhatsAppFacebookLink = saveWhatsAppFacebookLink;
+
+    async function removeFacebookIntegration() {
+        if (!confirm('Disconnect this Facebook Page? (If your WABA is active, Smart Ads will fall back to your active WABA automatically.)')) return;
+        try {
+            const res = await apiFetch('/api/ads?action=remove-integration', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ company_id: getActiveCompanyId() })
+            });
+            const data = await res.json();
+            if (data.success) {
+                selectedFbPage = null;
+                selectedFbUserToken = null;
+                toast('Facebook page link removed.', 'info');
+                await loadAds();
+            }
+        } catch (err) {
+            toast('Error removing integration: ' + err.message, 'error');
+        }
+    }
+    window.removeFacebookIntegration = removeFacebookIntegration;
+
+    // =========================================================================
+    // 5. AD DETAIL, PLATFORM SUMMARY & EXTEND AD
+    // =========================================================================
+    async function openAdDetail(adId) {
+        switchAdTab('detail');
+        const summaryEl = document.getElementById('ad-detail-summary-card');
+        if (summaryEl) summaryEl.innerHTML = `<div style="text-align:center; padding:2rem; color:var(--text-muted);">Loading campaign insights...</div>`;
+
+        try {
+            const res = await apiFetch(`/api/ads?action=detail&id=${adId}&company_id=${getActiveCompanyId()}`);
+            const data = await res.json();
+            if (!data.success) {
+                if (summaryEl) summaryEl.innerHTML = `<div style="color:var(--error);">${escapeHTML(data.error || 'Failed to load details')}</div>`;
+                return;
+            }
+            activeDetailAd = data.ad;
+            activeDetailPlatforms = data.platforms;
+            renderAdDetailSummary();
+            switchDetailPlatform('facebook');
+        } catch (err) {
+            if (summaryEl) summaryEl.innerHTML = `<div style="color:var(--error);">${escapeHTML(err.message)}</div>`;
+        }
+    }
+    window.openAdDetail = openAdDetail;
+
+    function renderAdDetailSummary() {
+        const ad = activeDetailAd;
+        const summaryEl = document.getElementById('ad-detail-summary-card');
+        const topActions = document.getElementById('ad-detail-top-actions');
+        if (!ad || !summaryEl) return;
+
+        const isPaused = ad.status === 'PAUSED';
+        const startStr = formatShortDate(ad.created_at);
+        const endStr = formatShortDate(ad.end_date) || `${ad.duration_days || 17} days`;
+        const areas = (ad.targeting && Array.isArray(ad.targeting.target_areas) && ad.targeting.target_areas.length > 0)
+            ? ad.targeting.target_areas.join(', ')
+            : 'India';
+
+        const statusMsg = isPaused
+            ? 'Campaign is currently paused.'
+            : (ad.meta_ad_id && !String(ad.meta_ad_id).startsWith('meta_ad_') ? 'Congratulations! Ad Is live' : 'We are reviewing your Ad');
+
+        if (topActions) {
+            topActions.innerHTML = `
+                <button type="button" class="btn secondary sm" onclick="toggleAdStatus(${ad.id}, '${ad.status}', true)">
+                    ${isPaused ? '▶ Resume' : '⏸ Pause'}
+                </button>
+                <button type="button" class="btn secondary sm" style="color:var(--error);" onclick="deleteAd(${ad.id}, true)">
+                    Delete
+                </button>
+            `;
+        }
+
+        summaryEl.innerHTML = `
+            <h3 style="margin:0 0 1rem 0; font-size:1rem;">Campaign Summary</h3>
+            <div style="display:flex; gap:1.25rem; flex-wrap:wrap; align-items:flex-start;">
+                <div style="width:120px; height:120px; border-radius:14px; background:var(--bg-surface); border:1px solid var(--border); overflow:hidden; display:flex; align-items:center; justify-content:center; flex-shrink:0;">
+                    ${ad.media_url ? `<img src="${escapeHTML(ad.media_url)}" style="width:100%; height:100%; object-fit:cover;" alt="Ad"/>` : '<span style="font-size:2.4rem;">📢</span>'}
+                </div>
+                <div style="flex:1; min-width:240px;">
+                    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:0.75rem; padding-bottom:0.85rem; border-bottom:1px solid var(--border);">
+                        <div>
+                            <div style="font-size:0.72rem; color:var(--text-muted);">Campaign Name</div>
+                            <div style="font-weight:700; font-size:0.9rem;">${escapeHTML(ad.name)}</div>
+                        </div>
+                        <div>
+                            <div style="font-size:0.72rem; color:var(--text-muted);">Campaign Duration</div>
+                            <div style="font-weight:700; font-size:0.9rem;">${escapeHTML(startStr)} – ${escapeHTML(endStr)}</div>
+                        </div>
+                        <div>
+                            <div style="font-size:0.72rem; color:var(--text-muted);">Total Budget</div>
+                            <div style="font-weight:700; font-size:0.9rem;">₹${Number(ad.total_budget || 0).toLocaleString('en-IN')}</div>
+                        </div>
+                        <div>
+                            <div style="font-size:0.72rem; color:var(--text-muted);">Target Areas</div>
+                            <div style="font-weight:700; font-size:0.9rem;">${escapeHTML(areas)}</div>
+                        </div>
+                    </div>
+
+                    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(120px, 1fr)); gap:0.65rem; margin-top:0.85rem;">
+                        <div class="smart-ads-kpi-card" style="padding:0.7rem;">
+                            <div class="smart-ads-kpi-label">Ad Views</div>
+                            <div style="font-size:1.2rem; font-weight:800;">${Number(ad.impressions || 0).toLocaleString('en-IN')}</div>
+                        </div>
+                        <div class="smart-ads-kpi-card" style="padding:0.7rem;">
+                            <div class="smart-ads-kpi-label">Ad Clicks</div>
+                            <div style="font-size:1.2rem; font-weight:800;">${Number(ad.clicks || 0).toLocaleString('en-IN')}</div>
+                        </div>
+                        <div class="smart-ads-kpi-card" style="padding:0.7rem;">
+                            <div class="smart-ads-kpi-label">Ad Spends</div>
+                            <div style="font-size:1.2rem; font-weight:800;">₹${Number(ad.spend || 0).toLocaleString('en-IN')}</div>
+                        </div>
+                        <div class="smart-ads-kpi-card" style="padding:0.7rem;">
+                            <div class="smart-ads-kpi-label">WhatsApp</div>
+                            <div style="font-size:1.2rem; font-weight:800; color:#10b981;">${Number(ad.inbound_leads_count || 0)}</div>
+                        </div>
+                        <div class="smart-ads-kpi-card" style="padding:0.7rem;">
+                            <div class="smart-ads-kpi-label">Status</div>
+                            <div style="font-size:0.95rem; font-weight:800; color:${isPaused ? '#f59e0b' : '#10b981'};">${isPaused ? 'Paused' : 'Running'}</div>
+                        </div>
+                    </div>
+
+                    <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:0.75rem; margin-top:1rem;">
+                        <span style="font-size:0.82rem; font-weight:700; padding:0.4rem 0.85rem; border-radius:8px; background:var(--primary-light); color:var(--primary);">
+                            ${escapeHTML(statusMsg)}
+                        </span>
+                        <button type="button" class="smart-btn-primary-sm" onclick="openExtendAdModal(${ad.id})">
+                            Extend Ad
+                        </button>
+                    </div>
                 </div>
             </div>
         `;
     }
 
-    // =========================================================================
-    // 2. RENDER ADS TABLE
-    // =========================================================================
-    function renderAdsTable(ads) {
-        const container = document.getElementById('ads-table-body');
-        if (!container) return;
+    function switchDetailPlatform(plat) {
+        currentDetailPlatform = plat;
+        document.getElementById('detail-plat-btn-facebook')?.classList.toggle('active', plat === 'facebook');
+        document.getElementById('detail-plat-btn-instagram')?.classList.toggle('active', plat === 'instagram');
 
-        if (!ads || ads.length === 0) {
-            container.innerHTML = `
-                <tr>
-                    <td colspan="8" style="text-align: center; padding: 3.5rem 1rem;">
-                        <div style="max-width: 420px; margin: 0 auto;">
-                            <div style="width: 56px; height: 56px; border-radius: 50%; background: var(--primary-light); color: var(--primary); display: flex; align-items: center; justify-content: center; font-size: 1.8rem; margin: 0 auto 1rem auto;">📢</div>
-                            <h3 style="margin-bottom: 0.4rem; font-size: 1.1rem; color: var(--text-main);">No Meta Ad Campaigns Yet</h3>
-                            <p style="font-size: 0.82rem; color: var(--text-muted); line-height: 1.5; margin-bottom: 1.25rem;">
-                                Launch your first Click-to-WhatsApp or Instagram DM ad to drive verified inbound customer conversations straight into your Inbox.
-                            </p>
-                            <button class="btn primary sm" onclick="openCreateAdModal()" style="font-weight: 700; gap: 6px;">
-                                <span>+ Create Your First Meta Ad</span>
-                            </button>
-                        </div>
-                    </td>
-                </tr>
-            `;
-            return;
-        }
+        const body = document.getElementById('ad-detail-platform-body');
+        if (!body || !activeDetailPlatforms) return;
+        const p = activeDetailPlatforms[plat] || { impressions: 0, clicks: 0, whatsapp: 0, spend: 0 };
 
-        container.innerHTML = ads.map(ad => {
-            const isPaused = (ad.status === 'PAUSED');
-            const statusBadge = isPaused
-                ? `<span style="background: rgba(245, 158, 11, 0.15); color: #f59e0b; padding: 2px 8px; border-radius: 12px; font-size: 0.7rem; font-weight: 700; display: inline-flex; align-items: center; gap: 4px;">⏸ Paused</span>`
-                : `<span style="background: rgba(16, 185, 129, 0.15); color: #10b981; padding: 2px 8px; border-radius: 12px; font-size: 0.7rem; font-weight: 700; display: inline-flex; align-items: center; gap: 4px;">🟢 Active</span>`;
-
-            let destIcon = '💬';
-            let destLabel = 'WhatsApp (CTWA)';
-            if (ad.destination_type === 'INSTAGRAM_DIRECT') { destIcon = '📸'; destLabel = 'Instagram DM'; }
-            else if (ad.destination_type === 'MESSENGER') { destIcon = '🔵'; destLabel = 'Messenger'; }
-            else if (ad.destination_type === 'INSTANT_FORM') { destIcon = '📋'; destLabel = 'Lead Form'; }
-            else if (ad.destination_type === 'WEBSITE') { destIcon = '🌐'; destLabel = 'Website Link'; }
-
-            const phoneDisplay = ad.whatsapp_phone_number ? `+${ad.whatsapp_phone_number}` : (ad.destination_type === 'WHATSAPP' ? 'Verified WABA' : '');
-
-            return `
-                <tr data-ad-id="${ad.id}">
-                    <td style="padding: 1rem 0.85rem;">
-                        <div style="display: flex; align-items: center; gap: 0.75rem;">
-                            <div style="width: 44px; height: 44px; border-radius: 8px; background: var(--bg-surface); border: 1px solid var(--border); overflow: hidden; flex-shrink: 0; display: flex; align-items: center; justify-content: center; font-size: 1.2rem;">
-                                ${ad.media_url ? `<img src="${escapeHTML(ad.media_url)}" alt="${escapeHTML(ad.name)}" style="width:100%; height:100%; object-fit:cover;" onerror="this.src='/assets/images/favicon.png'"/>` : '📢'}
-                            </div>
-                            <div style="min-width: 0;">
-                                <div style="font-weight: 700; color: var(--text-main); font-size: 0.9rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 220px;" title="${escapeHTML(ad.name)}">
-                                    ${escapeHTML(ad.name)}
-                                </div>
-                                <div style="font-size: 0.72rem; color: var(--text-muted); margin-top: 2px;">
-                                    ID: <span style="font-family: monospace;">${escapeHTML(String(ad.meta_ad_id || '').slice(0, 16))}</span>
-                                </div>
-                            </div>
-                        </div>
-                    </td>
-                    <td style="padding: 1rem 0.85rem;">
-                        <div style="font-weight: 600; font-size: 0.82rem; color: var(--text-main); display: flex; align-items: center; gap: 4px;">
-                            <span>${destIcon}</span>
-                            <span>${destLabel}</span>
-                        </div>
-                        ${phoneDisplay ? `<div style="font-size: 0.72rem; color: #10b981; font-weight: 600; margin-top: 2px;">${escapeHTML(phoneDisplay)}</div>` : ''}
-                    </td>
-                    <td style="padding: 1rem 0.85rem;">
-                        <div style="font-weight: 700; font-size: 0.85rem; color: var(--text-main);">
-                            ₹${parseFloat(ad.daily_budget || 0).toLocaleString('en-IN')}<span style="font-size:0.7rem; color:var(--text-muted); font-weight:normal;">/day</span>
-                        </div>
-                        <div style="font-size: 0.72rem; color: var(--text-muted); margin-top: 2px;">
-                            Spent: ₹${parseFloat(ad.spend || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                        </div>
-                    </td>
-                    <td style="padding: 1rem 0.85rem;">
-                        <div style="font-weight: 700; font-size: 0.85rem; color: var(--text-main);">
-                            ${(ad.clicks || 0).toLocaleString('en-IN')} <span style="font-size:0.7rem; color:var(--text-muted); font-weight:normal;">clicks</span>
-                        </div>
-                        <div style="font-size: 0.72rem; color: var(--text-muted); margin-top: 2px;">
-                            CPC: ₹${ad.cpc || '0.00'}
-                        </div>
-                    </td>
-                    <td style="padding: 1rem 0.85rem;">
-                        <div style="font-weight: 700; font-size: 0.85rem; color: #10b981; display:flex; align-items:center; gap:4px;">
-                            <span>💬</span>
-                            <span>${(ad.inbound_leads_count || 0).toLocaleString('en-IN')}</span>
-                        </div>
-                        <div style="font-size: 0.72rem; color: var(--text-muted); margin-top: 2px;">
-                            CPL: ₹${ad.cpl || '0.00'}
-                        </div>
-                    </td>
-                    <td style="padding: 1rem 0.85rem;">
-                        <div style="font-weight: 700; font-size: 0.85rem; color: #3b82f6;">
-                            ${ad.sales_converted_count || 0} deals
-                        </div>
-                        <div style="font-size: 0.72rem; color: var(--text-muted); margin-top: 2px;">
-                            Conv: <b>${ad.conversion_rate || '0.0'}%</b>
-                        </div>
-                    </td>
-                    <td style="padding: 1rem 0.85rem;">
-                        <div style="font-weight: 800; font-size: 0.9rem; color: ${parseFloat(ad.roas || 0) >= 1 ? '#10b981' : 'var(--text-muted)'};">
-                            ${ad.roas || '0.0'}x
-                        </div>
-                        <div style="font-size: 0.72rem; color: var(--text-muted); margin-top: 2px;">
-                            ₹${parseFloat(ad.total_revenue || 0).toLocaleString('en-IN')}
-                        </div>
-                    </td>
-                    <td style="padding: 1rem 0.85rem; text-align: right;">
-                        <div style="display: inline-flex; align-items: center; gap: 0.5rem;">
-                            <button class="btn sm secondary" onclick="toggleAdStatus(${ad.id}, '${ad.status}')" style="font-size: 0.72rem; padding: 0.3rem 0.6rem;">
-                                ${isPaused ? '▶ Resume' : '⏸ Pause'}
-                            </button>
-                            <button class="icon-btn sm" onclick="deleteAd(${ad.id})" title="Delete Ad" style="color: var(--error);">
-                                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
-                            </button>
-                        </div>
-                    </td>
-                </tr>
-            `;
-        }).join('');
+        body.innerHTML = `
+            <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:0.85rem;">
+                <div class="smart-ads-kpi-card" style="padding:0.85rem;">
+                    <div class="smart-ads-kpi-label">👁 Impressions</div>
+                    <div style="font-size:1.35rem; font-weight:800; margin-top:0.25rem;">${Number(p.impressions || 0).toLocaleString('en-IN')}</div>
+                </div>
+                <div class="smart-ads-kpi-card" style="padding:0.85rem;">
+                    <div class="smart-ads-kpi-label">🖱️ Clicks</div>
+                    <div style="font-size:1.35rem; font-weight:800; margin-top:0.25rem;">${Number(p.clicks || 0).toLocaleString('en-IN')}</div>
+                </div>
+                <div class="smart-ads-kpi-card" style="padding:0.85rem;">
+                    <div class="smart-ads-kpi-label">💬 WhatsApp</div>
+                    <div style="font-size:1.35rem; font-weight:800; color:#10b981; margin-top:0.25rem;">${Number(p.whatsapp || 0).toLocaleString('en-IN')}</div>
+                </div>
+                <div class="smart-ads-kpi-card" style="padding:0.85rem;">
+                    <div class="smart-ads-kpi-label">💰 Spends</div>
+                    <div style="font-size:1.35rem; font-weight:800; margin-top:0.25rem;">₹${Number(p.spend || 0).toLocaleString('en-IN')}</div>
+                </div>
+            </div>
+        `;
     }
+    window.switchDetailPlatform = switchDetailPlatform;
 
-    // =========================================================================
-    // 3. TOGGLE & DELETE ACTIONS
-    // =========================================================================
-    async function toggleAdStatus(id, currentStatus) {
-        const newStatus = (currentStatus === 'ACTIVE') ? 'PAUSED' : 'ACTIVE';
+    function openExtendAdModal(adId) {
+        const ad = adsList.find(a => a.id === adId) || activeDetailAd;
+        extendState = { id: adId, days: 7, budget: 2999 };
+        setText('extend-ad-name-label', ad ? ad.name : 'this campaign');
+        selectExtendOption(7, 2999);
+        openSmartModal('ad-extend-modal');
+    }
+    window.openExtendAdModal = openExtendAdModal;
+
+    function selectExtendOption(days, budget) {
+        extendState.days = days;
+        extendState.budget = budget;
+        [7, 15, 30].forEach(d => {
+            document.getElementById(`extend-opt-${d}`)?.classList.toggle('selected', d === days);
+        });
+    }
+    window.selectExtendOption = selectExtendOption;
+
+    async function submitExtendAd() {
+        if (!extendState.id) return;
+        try {
+            const res = await apiFetch('/api/ads?action=extend', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    id: extendState.id,
+                    extra_days: extendState.days,
+                    extra_budget: extendState.budget,
+                    company_id: getActiveCompanyId()
+                })
+            });
+            const data = await res.json();
+            if (data.success) {
+                closeSmartModal('ad-extend-modal');
+                toast(`Extended ad by +${extendState.days} days!`, 'success');
+                await loadAds();
+                if (currentTab === 'detail') openAdDetail(extendState.id);
+            } else {
+                toast(data.error || 'Failed to extend ad', 'error');
+            }
+        } catch (err) {
+            toast('Error extending ad: ' + err.message, 'error');
+        }
+    }
+    window.submitExtendAd = submitExtendAd;
+
+    async function toggleAdStatus(id, currentStatus, refreshDetail = false) {
+        const newStatus = currentStatus === 'ACTIVE' ? 'PAUSED' : 'ACTIVE';
         try {
             const res = await apiFetch('/api/ads?action=toggle', {
                 method: 'POST',
@@ -268,19 +1326,20 @@
             });
             const data = await res.json();
             if (data.success) {
-                showToast(`Campaign ${newStatus === 'ACTIVE' ? 'resumed' : 'paused'} successfully!`, 'success');
-                loadAds();
+                toast(`Campaign ${newStatus === 'ACTIVE' ? 'resumed' : 'paused'}!`, 'success');
+                await loadAds();
+                if (refreshDetail) openAdDetail(id);
             } else {
-                showToast(data.error || 'Failed to update ad status', 'error');
+                toast(data.error || 'Failed to update status', 'error');
             }
-        } catch(e) {
-            showToast('Error toggling ad status: ' + e.message, 'error');
+        } catch (err) {
+            toast('Error updating status: ' + err.message, 'error');
         }
     }
     window.toggleAdStatus = toggleAdStatus;
 
-    async function deleteAd(id) {
-        if (!confirm('Are you sure you want to delete this ad campaign from tracking?')) return;
+    async function deleteAd(id, returnToDash = false) {
+        if (!confirm('Are you sure you want to delete this Smart Ad campaign?')) return;
         try {
             const res = await apiFetch('/api/ads?action=delete', {
                 method: 'POST',
@@ -289,532 +1348,79 @@
             });
             const data = await res.json();
             if (data.success) {
-                showToast('Ad campaign removed.', 'info');
-                loadAds();
+                toast('Ad campaign deleted.', 'info');
+                if (returnToDash) switchAdTab('dashboard');
+                await loadAds();
             } else {
-                showToast(data.error || 'Failed to delete ad', 'error');
+                toast(data.error || 'Failed to delete ad', 'error');
             }
-        } catch(e) {
-            showToast('Error deleting ad: ' + e.message, 'error');
+        } catch (err) {
+            toast('Error deleting ad: ' + err.message, 'error');
         }
     }
     window.deleteAd = deleteAd;
 
-    // Filter table by search & status
-    function filterAdsTable() {
-        const query = (document.getElementById('ads-search-input')?.value || '').toLowerCase().trim();
-        const statusFilter = document.getElementById('ads-status-filter')?.value || 'ALL';
-        const destFilter = document.getElementById('ads-dest-filter')?.value || 'ALL';
+    // =========================================================================
+    // 6. HELP & SHAREABLE INTEGRATION LINK MODALS
+    // =========================================================================
+    function openAdsHelpModal() {
+        openSmartModal('ad-help-modal');
+    }
+    window.openAdsHelpModal = openAdsHelpModal;
 
-        const filtered = (adsList || []).filter(ad => {
-            const matchesQuery = !query || (ad.name || '').toLowerCase().includes(query) || String(ad.meta_ad_id || '').includes(query);
-            const matchesStatus = (statusFilter === 'ALL') || (ad.status === statusFilter);
-            const matchesDest = (destFilter === 'ALL') || (ad.destination_type === destFilter);
-            return matchesQuery && matchesStatus && matchesDest;
+    function openShareIntegrationLinkModal() {
+        const input = document.getElementById('ad-share-link-input');
+        const link = `${window.location.origin}/?connect_ads=1&company_id=${encodeURIComponent(getActiveCompanyId())}#ads`;
+        if (input) input.value = link;
+        openSmartModal('ad-share-link-modal');
+    }
+    window.openShareIntegrationLinkModal = openShareIntegrationLinkModal;
+
+    function copyShareIntegrationLink() {
+        const input = document.getElementById('ad-share-link-input');
+        if (!input) return;
+        navigator.clipboard?.writeText(input.value).then(() => {
+            toast('Integration link copied!', 'success');
+        }).catch(() => {
+            input.select();
+            document.execCommand('copy');
+            toast('Integration link copied!', 'success');
         });
-
-        renderAdsTable(filtered);
     }
-    window.filterAdsTable = filterAdsTable;
+    window.copyShareIntegrationLink = copyShareIntegrationLink;
 
-    // =========================================================================
-    // 4. 5-STEP CREATE AD MODAL & LIVE PHONE MOCKUP
-    // =========================================================================
-    async function openCreateAdModal() {
-        const modal = document.getElementById('create-ad-modal');
-        if (!modal) {
-            console.error('create-ad-modal element not found');
-            return;
-        }
-
-        // 1. Immediately show modal in viewport
-        modal.classList.remove('hidden');
-        modal.style.display = 'flex';
-        document.body.style.overflow = 'hidden';
-
-        // 2. Reset form data object
-        currentAdForm = {
-            name: '',
-            ad_account_id: '',
-            page_id: '',
-            instagram_actor_id: '',
-            destination_type: 'WHATSAPP',
-            whatsapp_phone_number: '',
-            whatsapp_phone_number_id: '',
-            headline: 'Chat with us on WhatsApp',
-            primary_text: 'Get high-quality products and verified service directly from our official store. Tap below to chat with us on WhatsApp!',
-            icebreaker_message: 'Hi! I saw your ad on Facebook/Instagram and want to know more about your offerings.',
-            media_url: '',
-            media_type: 'image',
-            daily_budget: 1000,
-            currency: 'INR',
-            placements: ['facebook_feed', 'instagram_feed', 'instagram_stories'],
-            targeting: {
-                country: 'IN',
-                age_min: 18,
-                age_max: 65,
-                gender: 'ALL',
-                interests: ''
+    // Escape key closes open Smart Ads modals
+    if (typeof document !== 'undefined') {
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') {
+                document.querySelectorAll('.smart-modal-overlay:not(.hidden)').forEach(m => {
+                    m.classList.add('hidden');
+                    m.style.display = 'none';
+                });
             }
-        };
-
-        // 3. Clear/reset DOM input values
-        const nameInput = document.getElementById('ad-form-name');
-        if (nameInput) nameInput.value = '';
-        const headlineInput = document.getElementById('ad-form-headline');
-        if (headlineInput) headlineInput.value = 'Chat with us on WhatsApp';
-        const primaryInput = document.getElementById('ad-form-primary-text');
-        if (primaryInput) primaryInput.value = 'Get high-quality products and verified service directly from our official store. Tap below to chat with us on WhatsApp!';
-        const budgetInput = document.getElementById('ad-form-budget');
-        if (budgetInput) budgetInput.value = '1000';
-
-        // 4. Set to step 1
-        setAdStep(1);
-
-        // 5. Load Meta assets & refresh preview safely
-        try {
-            await loadAdAssets();
-        } catch(e) {
-            console.warn('loadAdAssets error in openCreateAdModal:', e);
-        }
-        updateAdLivePreview();
+        });
     }
-    window.openCreateAdModal = openCreateAdModal;
 
-    function closeCreateAdModal() {
-        const modal = document.getElementById('create-ad-modal');
-        if (modal) {
-            modal.classList.add('hidden');
-            modal.style.display = 'none';
-        }
-        document.body.style.overflow = '';
-    }
-    window.closeCreateAdModal = closeCreateAdModal;
-
-    async function loadAdAssets() {
-        const coId = getActiveCompanyId();
-        try {
-            const res = await apiFetch(`/api/ads?action=assets&company_id=${coId}`);
-            if (res && res.ok) {
-                const data = await res.json();
-                if (data && data.success) {
-                    adsAssets = data;
-                    populateAssetDropdowns(data);
-                    return;
+    // Handle shareable integration deep-link (?connect_ads=1) or same-window OAuth redirect (#access_token=...)
+    if (typeof window !== 'undefined') {
+        setTimeout(async () => {
+            try {
+                const params = new URLSearchParams(window.location.search || '');
+                if (params.get('connect_ads') === '1') {
+                    if (typeof window.switchView === 'function') window.switchView('ads');
+                    switchAdTab('integrations');
                 }
-            }
-        } catch(e) {
-            console.warn('Assets loading warning:', e.message);
-        }
-        // Fallback default assets if network or Meta API is not yet linked
-        populateAssetDropdowns({
-            ad_accounts: [{ id: 'act_default', name: 'Connected Meta Business Account', currency: 'INR', has_payment_method: true }],
-            pages: [{ id: 'page_default', name: 'Inspenox Business Page', instagram_username: 'business' }],
-            waba_numbers: [{ display_phone_number: '+91 95532 62002', verified_name: 'Pre-Verified Official WABA', phone_number_id: '1154537094401525' }]
-        });
+                if (window.location.hash && window.location.hash.includes('access_token=')) {
+                    const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+                    const tok = hashParams.get('access_token');
+                    if (tok) {
+                        if (typeof window.switchView === 'function') window.switchView('ads');
+                        switchAdTab('integrations');
+                        openSmartModal('fb-connect-modal');
+                        await handleVerifiedFbToken(tok);
+                    }
+                }
+            } catch (e) {}
+        }, 250);
     }
-
-    function populateAssetDropdowns(assets) {
-        if (!assets) return;
-
-        // 1. Ad Accounts Dropdown
-        const adAccSelect = document.getElementById('ad-form-account');
-        if (adAccSelect) {
-            const accounts = (assets.ad_accounts && assets.ad_accounts.length > 0)
-                ? assets.ad_accounts
-                : [{ id: 'act_default', name: 'Connected Meta Business Account', currency: 'INR', has_payment_method: true }];
-            adAccSelect.innerHTML = accounts.map(acc => `
-                <option value="${acc.id}" ${acc.has_payment_method ? '' : 'disabled'}>
-                    ${escapeHTML(acc.name)} (${acc.currency}) ${acc.has_payment_method ? '✅ Direct Billing Active' : '⚠️ No Card'}
-                </option>
-            `).join('');
-            if (accounts[0]) currentAdForm.ad_account_id = accounts[0].id;
-        }
-
-        // 2. Facebook Pages Dropdown
-        const pageSelect = document.getElementById('ad-form-page');
-        if (pageSelect) {
-            const pages = (assets.pages && assets.pages.length > 0)
-                ? assets.pages
-                : [{ id: 'page_default', name: 'Inspenox Business Page', instagram_username: 'business' }];
-            pageSelect.innerHTML = pages.map(p => `
-                <option value="${p.id}" data-ig-id="${p.instagram_actor_id || ''}">
-                    ${escapeHTML(p.name)} ${p.instagram_username ? `(@${escapeHTML(p.instagram_username)})` : ''}
-                </option>
-            `).join('');
-            if (pages[0]) {
-                currentAdForm.page_id = pages[0].id;
-                currentAdForm.instagram_actor_id = pages[0].instagram_actor_id || '';
-            }
-        }
-
-        // 3. Pre-verified WABA Numbers Dropdown
-        const wabaSelect = document.getElementById('ad-form-waba');
-        if (wabaSelect) {
-            const wabaNumbers = (assets.waba_numbers && assets.waba_numbers.length > 0)
-                ? assets.waba_numbers
-                : [{ display_phone_number: '+91 95532 62002', verified_name: 'Pre-Verified Official WABA', phone_number_id: '1154537094401525' }];
-            wabaSelect.innerHTML = wabaNumbers.map(w => `
-                <option value="${w.display_phone_number}" data-phone-id="${w.phone_number_id}">
-                    ${escapeHTML(w.display_phone_number)} &bull; ${escapeHTML(w.verified_name)} (Pre-Verified Official WABA)
-                </option>
-            `).join('');
-            if (wabaNumbers[0]) {
-                currentAdForm.whatsapp_phone_number = wabaNumbers[0].display_phone_number;
-                currentAdForm.whatsapp_phone_number_id = wabaNumbers[0].phone_number_id;
-            }
-        }
-    }
-
-    function setAdStep(step) {
-        currentAdStep = step;
-        for (let i = 1; i <= 5; i++) {
-            const stepEl = document.getElementById(`ad-step-content-${i}`);
-            const pillEl = document.getElementById(`ad-step-pill-${i}`);
-            if (stepEl) stepEl.style.display = (i === step) ? 'block' : 'none';
-            if (pillEl) {
-                pillEl.classList.toggle('active', i === step);
-                pillEl.classList.toggle('completed', i < step);
-            }
-        }
-
-        const btnPrev = document.getElementById('ad-btn-prev');
-        const btnNext = document.getElementById('ad-btn-next');
-        const btnPublish = document.getElementById('ad-btn-publish');
-
-        if (btnPrev) btnPrev.style.display = (step > 1) ? 'inline-flex' : 'none';
-        if (btnNext) btnNext.style.display = (step < 5) ? 'inline-flex' : 'none';
-        if (btnPublish) btnPublish.style.display = (step === 5) ? 'inline-flex' : 'none';
-
-        if (step === 5) {
-            renderAdSummaryReview();
-        }
-        updateAdLivePreview();
-    }
-    window.setAdStep = setAdStep;
-
-    function nextAdStep() {
-        if (currentAdStep === 1) {
-            const name = (document.getElementById('ad-form-name')?.value || '').trim();
-            if (!name) {
-                showToast('Please enter an ad/campaign name.', 'warning');
-                document.getElementById('ad-form-name')?.focus();
-                return;
-            }
-            currentAdForm.name = name;
-            currentAdForm.ad_account_id = document.getElementById('ad-form-account')?.value || '';
-            currentAdForm.page_id = document.getElementById('ad-form-page')?.value || '';
-        } else if (currentAdStep === 2) {
-            currentAdForm.headline = (document.getElementById('ad-form-headline')?.value || 'Chat with us on WhatsApp').trim();
-            currentAdForm.primary_text = (document.getElementById('ad-form-primary-text')?.value || '').trim();
-            currentAdForm.icebreaker_message = (document.getElementById('ad-form-icebreaker')?.value || '').trim();
-            currentAdForm.media_url = (document.getElementById('ad-form-media-url')?.value || '').trim();
-            currentAdForm.website_url = (document.getElementById('ad-form-website-url')?.value || '').trim();
-            const wabaOpt = document.querySelector('#ad-form-waba option:checked');
-            if (wabaOpt) {
-                currentAdForm.whatsapp_phone_number = wabaOpt.value;
-                currentAdForm.whatsapp_phone_number_id = wabaOpt.getAttribute('data-phone-id') || '';
-            }
-        } else if (currentAdStep === 3) {
-            const b = parseFloat(document.getElementById('ad-form-budget')?.value || 1000);
-            if (isNaN(b) || b < 100) {
-                showToast('Minimum daily budget is ₹100.', 'warning');
-                return;
-            }
-            currentAdForm.daily_budget = b;
-        }
-
-        if (currentAdStep < 5) {
-            setAdStep(currentAdStep + 1);
-        }
-    }
-    window.nextAdStep = nextAdStep;
-
-    function prevAdStep() {
-        if (currentAdStep > 1) {
-            setAdStep(currentAdStep - 1);
-        }
-    }
-    window.prevAdStep = prevAdStep;
-
-    function selectAdDestination(type) {
-        currentAdForm.destination_type = type;
-        document.querySelectorAll('.ad-dest-card').forEach(card => {
-            card.classList.toggle('selected', card.getAttribute('data-dest') === type);
-        });
-
-        const wabaBlock = document.getElementById('ad-destination-whatsapp-block');
-        const webBlock = document.getElementById('ad-destination-website-block');
-        const igBlock = document.getElementById('ad-destination-ig-block');
-
-        if (wabaBlock) wabaBlock.style.display = (type === 'WHATSAPP') ? 'block' : 'none';
-        if (webBlock) webBlock.style.display = (type === 'WEBSITE') ? 'block' : 'none';
-        if (igBlock) igBlock.style.display = (type === 'INSTAGRAM_DIRECT') ? 'block' : 'none';
-
-        // Auto-update headline & CTA
-        const headlineInput = document.getElementById('ad-form-headline');
-        if (headlineInput) {
-            if (type === 'WHATSAPP') headlineInput.value = 'Chat with us on WhatsApp';
-            else if (type === 'INSTAGRAM_DIRECT') headlineInput.value = 'Send Instagram Message';
-            else if (type === 'MESSENGER') headlineInput.value = 'Chat on Messenger';
-            else if (type === 'INSTANT_FORM') headlineInput.value = 'Get Exclusive Quote';
-            else if (type === 'WEBSITE') headlineInput.value = 'Explore Our Catalog';
-        }
-
-        updateAdLivePreview();
-    }
-    window.selectAdDestination = selectAdDestination;
-
-    function selectQuickBudget(amount) {
-        const input = document.getElementById('ad-form-budget');
-        if (input) {
-            input.value = amount;
-            currentAdForm.daily_budget = amount;
-            document.querySelectorAll('.budget-pill').forEach(p => {
-                p.classList.toggle('active', parseInt(p.getAttribute('data-amount'), 10) === amount);
-            });
-            updateEstimatedReach(amount);
-        }
-    }
-    window.selectQuickBudget = selectQuickBudget;
-
-    function updateEstimatedReach(budget) {
-        const reachEl = document.getElementById('ad-estimated-reach');
-        const estClicksEl = document.getElementById('ad-estimated-clicks');
-        if (reachEl) {
-            const minReach = Math.round(budget * 2.8);
-            const maxReach = Math.round(budget * 7.5);
-            reachEl.textContent = `${minReach.toLocaleString('en-IN')} – ${maxReach.toLocaleString('en-IN')} people/day`;
-        }
-        if (estClicksEl) {
-            const minClicks = Math.round(budget * 0.12);
-            const maxClicks = Math.round(budget * 0.35);
-            estClicksEl.textContent = `${minClicks} – ${maxClicks} WhatsApp clicks/day`;
-        }
-    }
-
-    // Switch preview between Facebook and Instagram
-    function switchAdPreviewPlatform(platform) {
-        previewPlatform = platform;
-        const btnFb = document.getElementById('btn-preview-fb');
-        const btnIg = document.getElementById('btn-preview-ig');
-        if (btnFb) btnFb.classList.toggle('active', platform === 'facebook');
-        if (btnIg) btnIg.classList.toggle('active', platform === 'instagram');
-        updateAdLivePreview();
-    }
-    window.switchAdPreviewPlatform = switchAdPreviewPlatform;
-
-    // Update Live Mobile Phone Mockup
-    function updateAdLivePreview() {
-        const headline = (document.getElementById('ad-form-headline')?.value || currentAdForm.headline || 'Chat with us on WhatsApp').trim();
-        const primaryText = (document.getElementById('ad-form-primary-text')?.value || currentAdForm.primary_text || 'Transform your business with our verified solutions. Tap below to chat instantly on WhatsApp!').trim();
-        const mediaUrl = (document.getElementById('ad-form-media-url')?.value || currentAdForm.media_url || '').trim();
-        const pageName = document.querySelector('#ad-form-page option:checked')?.textContent?.split('(')[0]?.trim() || 'Inspenox Business';
-        const dest = currentAdForm.destination_type || 'WHATSAPP';
-
-        const previewContainer = document.getElementById('ad-phone-mockup-inner');
-        if (!previewContainer) return;
-
-        let ctaBtnText = 'Send WhatsApp Message';
-        let ctaIcon = '💬';
-        if (dest === 'INSTAGRAM_DIRECT') { ctaBtnText = 'Send Message'; ctaIcon = '📸'; }
-        else if (dest === 'MESSENGER') { ctaBtnText = 'Send Message'; ctaIcon = '🔵'; }
-        else if (dest === 'INSTANT_FORM') { ctaBtnText = 'Sign Up'; ctaIcon = '📋'; }
-        else if (dest === 'WEBSITE') { ctaBtnText = 'Learn More'; ctaIcon = '🌐'; }
-
-        const defaultMediaImg = 'https://images.unsplash.com/photo-1556742049-0a67c5574f73?w=600&auto=format&fit=crop&q=80';
-        const displayMedia = mediaUrl || defaultMediaImg;
-
-        if (previewPlatform === 'instagram') {
-            previewContainer.innerHTML = `
-                <!-- Instagram Feed Header -->
-                <div style="display:flex; align-items:center; justify-content:space-between; padding:0.6rem 0.8rem; border-bottom:1px solid rgba(255,255,255,0.08);">
-                    <div style="display:flex; align-items:center; gap:0.5rem;">
-                        <div style="width:30px; height:30px; border-radius:50%; background:linear-gradient(45deg, #f09433, #e6683c, #dc2743, #cc2366, #bc1888); padding:2px;">
-                            <div style="width:100%; height:100%; border-radius:50%; background:#111b21; display:flex; align-items:center; justify-content:center; font-size:0.7rem; font-weight:700; color:#fff;">
-                                ${escapeHTML(pageName.charAt(0))}
-                            </div>
-                        </div>
-                        <div>
-                            <div style="font-size:0.75rem; font-weight:700; color:var(--text-main); line-height:1.1;">${escapeHTML(pageName.toLowerCase().replace(/\s+/g, '_'))}</div>
-                            <div style="font-size:0.65rem; color:var(--text-muted);">Sponsored</div>
-                        </div>
-                    </div>
-                    <div style="color:var(--text-muted); font-size:0.9rem;">&bull;&bull;&bull;</div>
-                </div>
-
-                <!-- Media -->
-                <div style="width:100%; height:190px; background:#000; overflow:hidden; position:relative;">
-                    <img src="${escapeHTML(displayMedia)}" alt="Ad" style="width:100%; height:100%; object-fit:cover;" onerror="this.src='${defaultMediaImg}'"/>
-                </div>
-
-                <!-- CTA Bar -->
-                <div style="display:flex; align-items:center; justify-content:space-between; padding:0.55rem 0.8rem; background:rgba(16,185,129,0.12); border-bottom:1px solid rgba(16,185,129,0.25);">
-                    <div style="font-size:0.75rem; font-weight:700; color:var(--text-main); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:160px;">
-                        ${escapeHTML(headline)}
-                    </div>
-                    <div style="background:#10b981; color:#fff; font-size:0.7rem; font-weight:700; padding:4px 10px; border-radius:6px; display:flex; align-items:center; gap:4px; flex-shrink:0;">
-                        <span>${ctaIcon}</span>
-                        <span>${ctaBtnText}</span>
-                    </div>
-                </div>
-
-                <!-- Text Caption -->
-                <div style="padding:0.6rem 0.8rem; font-size:0.75rem; color:var(--text-main); line-height:1.4;">
-                    <span style="font-weight:700;">${escapeHTML(pageName.toLowerCase().replace(/\s+/g, '_'))}</span>
-                    <span style="color:var(--text-muted); margin-left:4px;">${escapeHTML(primaryText)}</span>
-                </div>
-            `;
-        } else {
-            // Facebook Feed Mockup
-            previewContainer.innerHTML = `
-                <!-- Facebook Header -->
-                <div style="display:flex; align-items:center; gap:0.6rem; padding:0.65rem 0.8rem;">
-                    <div style="width:34px; height:34px; border-radius:50%; background:var(--primary); color:#fff; display:flex; align-items:center; justify-content:center; font-weight:700; font-size:0.85rem;">
-                        ${escapeHTML(pageName.charAt(0))}
-                    </div>
-                    <div>
-                        <div style="font-size:0.8rem; font-weight:700; color:var(--text-main); line-height:1.2;">${escapeHTML(pageName)}</div>
-                        <div style="font-size:0.65rem; color:var(--text-muted); display:flex; align-items:center; gap:3px;">
-                            <span>Sponsored</span> &bull; <span>🌐</span>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Primary Text -->
-                <div style="padding:0 0.8rem 0.5rem 0.8rem; font-size:0.75rem; color:var(--text-main); line-height:1.4;">
-                    ${escapeHTML(primaryText)}
-                </div>
-
-                <!-- Media -->
-                <div style="width:100%; height:180px; background:#000; overflow:hidden;">
-                    <img src="${escapeHTML(displayMedia)}" alt="Ad" style="width:100%; height:100%; object-fit:cover;" onerror="this.src='${defaultMediaImg}'"/>
-                </div>
-
-                <!-- Facebook Bottom CTA Card -->
-                <div style="display:flex; align-items:center; justify-content:space-between; padding:0.6rem 0.8rem; background:rgba(0,0,0,0.25); border-top:1px solid var(--border);">
-                    <div style="min-width:0; padding-right:0.5rem;">
-                        <div style="font-size:0.62rem; color:var(--text-muted); text-transform:uppercase; letter-spacing:0.5px;">WHATSAPP.COM</div>
-                        <div style="font-size:0.78rem; font-weight:700; color:var(--text-main); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
-                            ${escapeHTML(headline)}
-                        </div>
-                    </div>
-                    <div style="background:#10b981; color:#fff; font-size:0.72rem; font-weight:700; padding:5px 12px; border-radius:6px; display:flex; align-items:center; gap:4px; flex-shrink:0; box-shadow:0 2px 8px rgba(16,185,129,0.3);">
-                        <span>${ctaIcon}</span>
-                        <span>${ctaBtnText}</span>
-                    </div>
-                </div>
-            `;
-        }
-    }
-    window.updateAdLivePreview = updateAdLivePreview;
-
-    function renderAdSummaryReview() {
-        const reviewEl = document.getElementById('ad-summary-review-box');
-        if (!reviewEl) return;
-
-        reviewEl.innerHTML = `
-            <div style="display:grid; grid-template-columns:1fr 1fr; gap:0.75rem; font-size:0.8rem;">
-                <div style="padding:0.75rem; background:var(--bg-card); border-radius:8px; border:1px solid var(--border);">
-                    <div style="color:var(--text-muted); font-size:0.7rem; text-transform:uppercase;">Campaign Name</div>
-                    <div style="font-weight:700; color:var(--text-main); margin-top:2px;">${escapeHTML(currentAdForm.name)}</div>
-                </div>
-                <div style="padding:0.75rem; background:var(--bg-card); border-radius:8px; border:1px solid var(--border);">
-                    <div style="color:var(--text-muted); font-size:0.7rem; text-transform:uppercase;">Destination</div>
-                    <div style="font-weight:700; color:#10b981; margin-top:2px;">
-                        ${currentAdForm.destination_type === 'WHATSAPP' ? `✅ WhatsApp (${currentAdForm.whatsapp_phone_number || 'Pre-Verified WABA'})` : currentAdForm.destination_type}
-                    </div>
-                </div>
-                <div style="padding:0.75rem; background:var(--bg-card); border-radius:8px; border:1px solid var(--border);">
-                    <div style="color:var(--text-muted); font-size:0.7rem; text-transform:uppercase;">Daily Budget</div>
-                    <div style="font-weight:700; color:var(--text-main); margin-top:2px;">₹${parseFloat(currentAdForm.daily_budget).toLocaleString('en-IN')}/day</div>
-                </div>
-                <div style="padding:0.75rem; background:var(--bg-card); border-radius:8px; border:1px solid var(--border);">
-                    <div style="color:var(--text-muted); font-size:0.7rem; text-transform:uppercase;">Placements</div>
-                    <div style="font-weight:700; color:var(--text-main); margin-top:2px;">Facebook Feed, Instagram Feed & Stories</div>
-                </div>
-            </div>
-            <div style="margin-top:1rem; padding:0.75rem; background:rgba(16,185,129,0.1); border:1px solid rgba(16,185,129,0.25); border-radius:8px; font-size:0.75rem; color:var(--text-main);">
-                <b>Direct Meta Billing Confirmation:</b> Meta will charge your connected Ad Account payment method directly. When users click this ad, their conversation routes directly to your <b>Live Inbox</b>, and deals marked "Converted" will track in your ROAS report.
-            </div>
-        `;
-    }
-
-    // =========================================================================
-    // 5. 1-CLICK PUBLISH AD TO META
-    // =========================================================================
-    async function publishAd() {
-        // Collect current inputs in case user skipped or jumped steps
-        const nameInput = document.getElementById('ad-form-name');
-        if (nameInput && nameInput.value.trim()) {
-            currentAdForm.name = nameInput.value.trim();
-        }
-        if (!currentAdForm.name || !currentAdForm.name.trim()) {
-            showToast('Please enter an ad/campaign name.', 'warning');
-            setAdStep(1);
-            nameInput?.focus();
-            return;
-        }
-
-        const headlineInput = document.getElementById('ad-form-headline');
-        if (headlineInput && headlineInput.value.trim()) {
-            currentAdForm.headline = headlineInput.value.trim();
-        }
-        const primaryInput = document.getElementById('ad-form-primary-text');
-        if (primaryInput && primaryInput.value.trim()) {
-            currentAdForm.primary_text = primaryInput.value.trim();
-        }
-        const budgetInput = document.getElementById('ad-form-budget');
-        if (budgetInput && parseFloat(budgetInput.value)) {
-            currentAdForm.daily_budget = parseFloat(budgetInput.value);
-        }
-        const mediaInput = document.getElementById('ad-form-media-url');
-        if (mediaInput) {
-            currentAdForm.media_url = mediaInput.value.trim();
-        }
-        const wabaOpt = document.querySelector('#ad-form-waba option:checked');
-        if (wabaOpt && wabaOpt.value) {
-            currentAdForm.whatsapp_phone_number = wabaOpt.value;
-            currentAdForm.whatsapp_phone_number_id = wabaOpt.getAttribute('data-phone-id') || '';
-        }
-
-        const btnPublish = document.getElementById('ad-btn-publish');
-        if (btnPublish) {
-            btnPublish.disabled = true;
-            btnPublish.innerHTML = `<div class="spinner sm" style="margin-right:6px;"></div> Publishing to Meta...`;
-        }
-
-        try {
-            const payload = {
-                ...currentAdForm,
-                company_id: getActiveCompanyId()
-            };
-
-            const res = await apiFetch('/api/ads?action=create', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(payload)
-            });
-
-            const data = await res.json();
-
-            if (data.success) {
-                showToast('🎉 Meta Ad Campaign published successfully!', 'success');
-                closeCreateAdModal();
-                loadAds();
-            } else {
-                showToast(data.error || 'Failed to publish ad', 'error');
-            }
-        } catch(err) {
-            console.error('Error publishing ad:', err);
-            showToast('Error publishing ad: ' + err.message, 'error');
-        } finally {
-            if (btnPublish) {
-                btnPublish.disabled = false;
-                btnPublish.innerHTML = `<span>🚀 Publish Ad to Meta</span>`;
-            }
-        }
-    }
-    window.publishAd = publishAd;
-
 })();

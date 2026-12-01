@@ -8,6 +8,14 @@ function formatIndiaPhone(phone) {
     return digits;
 }
 
+function formatDisplayPhone(phone) {
+    const clean = formatIndiaPhone(phone);
+    if (clean.length === 12 && clean.startsWith('91')) {
+        return `+91 ${clean.slice(2, 7)} ${clean.slice(7)}`;
+    }
+    return clean ? `+${clean}` : '';
+}
+
 async function ensureAdsTables(sql) {
     try {
         await sql`
@@ -46,12 +54,193 @@ async function ensureAdsTables(sql) {
                 updated_at TIMESTAMPTZ DEFAULT NOW()
             );
         `;
+        // Existing migrations
         await sql`ALTER TABLE messages ADD COLUMN IF NOT EXISTS meta_ad_id TEXT;`;
         await sql`ALTER TABLE messages ADD COLUMN IF NOT EXISTS meta_referral JSONB;`;
         await sql`ALTER TABLE customers ADD COLUMN IF NOT EXISTS source_ad_id TEXT;`;
-    } catch(e) {
-        console.warn('ensureAdsTables error in ads.js:', e.message);
+        await sql`ALTER TABLE customers ADD COLUMN IF NOT EXISTS deal_value NUMERIC DEFAULT 0;`;
+
+        // Smart Ads 3-Step & Package Migrations
+        await sql`ALTER TABLE meta_ads ADD COLUMN IF NOT EXISTS package_id TEXT DEFAULT 'growth';`;
+        await sql`ALTER TABLE meta_ads ADD COLUMN IF NOT EXISTS package_name TEXT DEFAULT 'Growth';`;
+        await sql`ALTER TABLE meta_ads ADD COLUMN IF NOT EXISTS duration_days INT DEFAULT 17;`;
+        await sql`ALTER TABLE meta_ads ADD COLUMN IF NOT EXISTS total_budget NUMERIC DEFAULT 0;`;
+        await sql`ALTER TABLE meta_ads ADD COLUMN IF NOT EXISTS end_date TIMESTAMPTZ;`;
+        await sql`ALTER TABLE meta_ads ADD COLUMN IF NOT EXISTS custom_design_requested BOOLEAN DEFAULT FALSE;`;
+        await sql`ALTER TABLE meta_ads ADD COLUMN IF NOT EXISTS custom_design_notes TEXT;`;
+        await sql`ALTER TABLE meta_ads ADD COLUMN IF NOT EXISTS review_stage TEXT DEFAULT 'ready_to_publish';`;
+        await sql`ALTER TABLE meta_ads ADD COLUMN IF NOT EXISTS page_name TEXT;`;
+
+        // Company Facebook Page & Auto-WABA Integration Columns
+        await sql`ALTER TABLE companies ADD COLUMN IF NOT EXISTS meta_ad_account_id TEXT;`;
+        await sql`ALTER TABLE companies ADD COLUMN IF NOT EXISTS meta_page_id TEXT;`;
+        await sql`ALTER TABLE companies ADD COLUMN IF NOT EXISTS meta_page_name TEXT;`;
+        await sql`ALTER TABLE companies ADD COLUMN IF NOT EXISTS meta_page_access_token TEXT;`;
+        await sql`ALTER TABLE companies ADD COLUMN IF NOT EXISTS meta_user_access_token TEXT;`;
+        await sql`ALTER TABLE companies ADD COLUMN IF NOT EXISTS meta_instagram_actor_id TEXT;`;
+        await sql`ALTER TABLE companies ADD COLUMN IF NOT EXISTS meta_instagram_username TEXT;`;
+        await sql`ALTER TABLE companies ADD COLUMN IF NOT EXISTS meta_linked_whatsapp_phone TEXT;`;
+        await sql`ALTER TABLE companies ADD COLUMN IF NOT EXISTS meta_fb_connected BOOLEAN DEFAULT FALSE;`;
+        await sql`ALTER TABLE companies ADD COLUMN IF NOT EXISTS meta_fb_connected_at TIMESTAMPTZ;`;
+    } catch (e) {
+        console.warn('ensureAdsTables warning in ads.js:', e.message);
     }
+}
+
+async function discoverMetaGraphAssets(token) {
+    const result = {
+        fb_user: null,
+        ad_accounts: [],
+        pages: [],
+        has_payment_method: false,
+        error: null
+    };
+    if (!token) return result;
+
+    try {
+        // 1. Facebook User / System User Identity
+        const meRes = await fetch(`https://graph.facebook.com/v20.0/me?fields=id,name&access_token=${encodeURIComponent(token)}`);
+        const meData = await meRes.json();
+        if (meData && meData.id && !meData.error) {
+            result.fb_user = { id: meData.id, name: meData.name || 'Facebook Account' };
+        } else if (meData && meData.error) {
+            result.error = meData.error.message;
+        }
+    } catch (e) {
+        result.error = e.message;
+    }
+
+    try {
+        // 2. Ad Accounts
+        const adAccRes = await fetch(`https://graph.facebook.com/v20.0/me/adaccounts?fields=id,name,account_status,currency,funding_source_details,balance,amount_spent&access_token=${encodeURIComponent(token)}`);
+        const adAccData = await adAccRes.json();
+        if (adAccData && Array.isArray(adAccData.data)) {
+            result.ad_accounts = adAccData.data.map(acc => {
+                const hasFunding = !!(acc.funding_source_details && Object.keys(acc.funding_source_details).length > 0);
+                const isActive = (acc.account_status === 1);
+                if (hasFunding || isActive) result.has_payment_method = true;
+                return {
+                    id: acc.id,
+                    name: acc.name || `Ad Account (${acc.id})`,
+                    currency: acc.currency || 'INR',
+                    account_status: acc.account_status,
+                    has_payment_method: hasFunding || isActive,
+                    amount_spent: acc.amount_spent ? (acc.amount_spent / 100) : 0
+                };
+            });
+        } else if (adAccData && adAccData.error && !result.error) {
+            result.error = adAccData.error.message;
+        }
+    } catch (e) {
+        if (!result.error) result.error = e.message;
+    }
+
+    try {
+        // 3. Facebook Pages + Linked Instagram Business Accounts
+        const pageRes = await fetch(`https://graph.facebook.com/v20.0/me/accounts?fields=id,name,category,access_token,picture{url},instagram_business_account{id,username}&access_token=${encodeURIComponent(token)}`);
+        const pageData = await pageRes.json();
+        if (pageData && Array.isArray(pageData.data)) {
+            result.pages = pageData.data.map(p => ({
+                id: p.id,
+                name: p.name,
+                category: p.category || 'Business Page',
+                picture_url: p.picture?.data?.url || null,
+                access_token: p.access_token || null,
+                instagram_actor_id: p.instagram_business_account ? p.instagram_business_account.id : null,
+                instagram_username: p.instagram_business_account ? p.instagram_business_account.username : null
+            }));
+        }
+    } catch (e) {
+        // Non-fatal if token doesn't have pages_show_list
+    }
+
+    return result;
+}
+
+async function discoverWabaNumbers({ isMaster, company, env, wabaId, wabaToken, phoneId }) {
+    const wabaNumbers = [];
+    const seenIds = new Set();
+
+    const addNumber = (item) => {
+        if (!item) return;
+        const pid = String(item.phone_number_id || item.id || '').trim();
+        const phone = formatDisplayPhone(item.display_phone_number || item.phone || '');
+        if (!pid && !phone) return;
+        const dedupeKey = pid || phone;
+        if (seenIds.has(dedupeKey)) return;
+        seenIds.add(dedupeKey);
+        wabaNumbers.push({
+            phone_number_id: pid,
+            display_phone_number: phone || '+91 Registered WABA',
+            verified_name: item.verified_name || (company ? company.name : 'Official Business'),
+            quality_rating: item.quality_rating || 'GREEN',
+            status: item.status || 'CONNECTED',
+            is_preverified: true
+        });
+    };
+
+    // 1. Live Meta WABA Phone Numbers Check (verifies WABA is genuinely active)
+    let metaWabaActive = false;
+    let wabaBusinessName = null;
+    if (wabaId && wabaToken) {
+        try {
+            const wabaRes = await fetch(`https://graph.facebook.com/v20.0/${wabaId}?fields=id,name&access_token=${encodeURIComponent(wabaToken)}`);
+            const wabaJson = await wabaRes.json();
+            if (wabaJson && wabaJson.id && !wabaJson.error) {
+                metaWabaActive = true;
+                wabaBusinessName = wabaJson.name || null;
+            }
+
+            const phonesRes = await fetch(`https://graph.facebook.com/v20.0/${wabaId}/phone_numbers?fields=id,display_phone_number,verified_name,quality_rating,status&access_token=${encodeURIComponent(wabaToken)}`);
+            const phonesJson = await phonesRes.json();
+            if (phonesJson && Array.isArray(phonesJson.data) && phonesJson.data.length > 0) {
+                metaWabaActive = true;
+                phonesJson.data.forEach(p => addNumber({
+                    phone_number_id: p.id,
+                    display_phone_number: p.display_phone_number,
+                    verified_name: p.verified_name || wabaBusinessName || (company ? company.name : 'Official WABA'),
+                    quality_rating: p.quality_rating,
+                    status: p.status || 'CONNECTED'
+                }));
+            }
+        } catch (e) {
+            console.warn('WABA phone_numbers check error:', e.message);
+        }
+    }
+
+    // 2. Stored company phone numbers JSON
+    if (company && company.whatsapp_phone_numbers) {
+        try {
+            const extra = typeof company.whatsapp_phone_numbers === 'string'
+                ? JSON.parse(company.whatsapp_phone_numbers)
+                : company.whatsapp_phone_numbers;
+            if (Array.isArray(extra)) {
+                extra.forEach(num => addNumber({
+                    phone_number_id: num.phone_number_id || num.id,
+                    display_phone_number: num.display_phone_number || num.phone,
+                    verified_name: num.verified_name || (company ? company.name : 'Business Account'),
+                    status: num.status || 'Registered'
+                }));
+            }
+        } catch (e) {}
+    }
+
+    // 3. Fallback to primary configured phoneId + company/default phone
+    if (phoneId && wabaToken && wabaNumbers.length === 0) {
+        addNumber({
+            phone_number_id: String(phoneId),
+            display_phone_number: (company && company.meta_linked_whatsapp_phone) || (company && company.phone) || (isMaster ? '+91 79816 56294' : ''),
+            verified_name: wabaBusinessName || (company ? company.name : 'Inspenox Business'),
+            status: 'Registered'
+        });
+    }
+
+    const wabaActive = Boolean(
+        metaWabaActive ||
+        (wabaToken && (wabaId || phoneId) && (isMaster || (company && company.subscription_status === 'active')))
+    );
+
+    return { wabaNumbers, wabaActive, wabaBusinessName };
 }
 
 module.exports = async (req, res) => {
@@ -60,7 +249,10 @@ module.exports = async (req, res) => {
     await ensureAdsTables(sql);
 
     const query = req.query || {};
-    const body = req.body || {};
+    let body = req.body || {};
+    if (typeof body === 'string') {
+        try { body = JSON.parse(body || '{}'); } catch (e) { body = {}; }
+    }
 
     // Resolve company tenancy
     const rawCompanyId = query.company_id || body.company_id || (req.headers && req.headers['x-company-id']) || null;
@@ -78,110 +270,77 @@ module.exports = async (req, res) => {
         if (cos.length > 0) {
             company = cos[0];
             isMaster = (company.slug && company.slug.toLowerCase() === 'inspenox') ||
-                       (company.name && company.name.toLowerCase() === 'inspenox') ||
-                       company.is_parent === true || company.is_master === true;
+                (company.name && company.name.toLowerCase() === 'inspenox') ||
+                company.is_parent === true || company.is_master === true;
         } else {
             isMaster = (companyId === 1);
         }
-    } catch(e) {
+    } catch (e) {
         console.warn('Company fetch error in ads.js:', e.message);
     }
 
-    // Resolve Meta credentials
-    let phoneId = isMaster ? (env.WHATSAPP_PHONE_NUMBER_ID || '1154537094401525') : (company ? company.whatsapp_phone_number_id : null);
-    let token = isMaster ? env.WHATSAPP_ACCESS_TOKEN : (company ? company.whatsapp_access_token : env.WHATSAPP_ACCESS_TOKEN);
-    let wabaId = isMaster ? (env.WHATSAPP_BUSINESS_ACCOUNT_ID || '1931240894174615') : (company ? company.whatsapp_business_account_id : null);
+    // Resolve WABA credentials vs Connected Facebook User Token
+    const wabaPhoneId = isMaster ? (env.WHATSAPP_PHONE_NUMBER_ID || null) : (company ? company.whatsapp_phone_number_id : null);
+    const wabaToken = isMaster ? (env.WHATSAPP_ACCESS_TOKEN || null) : (company ? company.whatsapp_access_token : null);
+    const wabaId = isMaster ? (env.WHATSAPP_BUSINESS_ACCOUNT_ID || null) : (company ? company.whatsapp_business_account_id : null);
 
-    const action = query.action || body.action || 'list';
+    // Prefer manually linked Facebook User OAuth Token if present, else automatically use active WABA token!
+    const fbUserToken = (company && company.meta_user_access_token) ? company.meta_user_access_token : null;
+    const activeToken = fbUserToken || wabaToken || null;
+
+    const rawAppId = (company && company.whatsapp_app_id) || env.META_APP_ID || env.FACEBOOK_APP_ID || env.WHATSAPP_APP_ID || '';
+    const metaAppId = /^\d+$/.test(String(rawAppId).trim()) ? String(rawAppId).trim() : null;
+
+    const action = query.action || body.action || (req.method === 'POST' ? 'create' : 'list');
 
     // =========================================================================
-    // 1. GET ASSETS: Ad Accounts, Pages, Pre-verified WABAs, Payment Status
+    // 1. GET ASSETS & AUTO-INTEGRATION STATUS
     // =========================================================================
-    if (req.method === 'GET' && action === 'assets') {
+    if (req.method === 'GET' && (action === 'assets' || action === 'integration-status')) {
         try {
-            // A. Collect registered pre-verified WABA phone numbers
-            const wabaNumbers = [];
-            if (phoneId) {
-                wabaNumbers.push({
-                    phone_number_id: String(phoneId),
-                    display_phone_number: company ? (company.phone || '+91 Registered WABA') : '+91 95532 62002',
-                    verified_name: company ? company.name : 'Inspenox Business',
-                    is_preverified: true
+            const { wabaNumbers, wabaActive, wabaBusinessName } = await discoverWabaNumbers({
+                isMaster,
+                company,
+                env,
+                wabaId,
+                wabaToken,
+                phoneId: wabaPhoneId
+            });
+
+            // Discover FB account, Pages & Ad Accounts using connected FB token or active WABA token automatically
+            const graphAssets = await discoverMetaGraphAssets(activeToken);
+            let adAccounts = graphAssets.ad_accounts || [];
+            let pages = graphAssets.pages || [];
+            let hasPaymentMethod = graphAssets.has_payment_method;
+            const metaError = graphAssets.error;
+
+            // Determine saved or auto-linked Facebook integration
+            const hasSavedPage = Boolean(company && company.meta_fb_connected && company.meta_page_id && company.meta_page_id !== 'page_default');
+            const autoLinkedFromWaba = Boolean(!hasSavedPage && wabaActive);
+
+            // Ensure pages & adAccounts always include saved or auto-resolved entries
+            if (hasSavedPage && !pages.some(p => String(p.id) === String(company.meta_page_id))) {
+                pages.unshift({
+                    id: company.meta_page_id,
+                    name: company.meta_page_name || `${company.name} Facebook Page`,
+                    category: 'Connected Facebook Page',
+                    instagram_actor_id: company.meta_instagram_actor_id || null,
+                    instagram_username: company.meta_instagram_username || null
                 });
             }
 
-            // Check if company has additional numbers in whatsapp_phone_numbers JSON
-            if (company && company.whatsapp_phone_numbers) {
-                try {
-                    const extra = typeof company.whatsapp_phone_numbers === 'string'
-                        ? JSON.parse(company.whatsapp_phone_numbers)
-                        : company.whatsapp_phone_numbers;
-                    if (Array.isArray(extra)) {
-                        extra.forEach(num => {
-                            if (num && num.id && !wabaNumbers.some(w => String(w.phone_number_id) === String(num.id))) {
-                                wabaNumbers.push({
-                                    phone_number_id: String(num.id),
-                                    display_phone_number: num.display_phone_number || num.phone || String(num.id),
-                                    verified_name: num.verified_name || (company ? company.name : 'Business Account'),
-                                    is_preverified: true
-                                });
-                            }
-                        });
-                    }
-                } catch(e) {}
-            }
+            const primaryPage = hasSavedPage
+                ? (pages.find(p => String(p.id) === String(company.meta_page_id)) || {
+                    id: company.meta_page_id,
+                    name: company.meta_page_name || `${company.name} Page`,
+                    instagram_actor_id: company.meta_instagram_actor_id || null,
+                    instagram_username: company.meta_instagram_username || null
+                })
+                : (pages[0] || null);
 
-            // B. Meta Ad Accounts & Pages Discovery via Meta Graph API
-            let adAccounts = [];
-            let pages = [];
-            let hasPaymentMethod = false;
-            let metaError = null;
-
-            if (token) {
-                try {
-                    // Fetch Ad Accounts
-                    const adAccRes = await fetch(`https://graph.facebook.com/v20.0/me/adaccounts?fields=id,name,account_status,currency,funding_source_details,balance,amount_spent&access_token=${encodeURIComponent(token)}`);
-                    const adAccData = await adAccRes.json();
-                    if (adAccData && adAccData.data && Array.isArray(adAccData.data)) {
-                        adAccounts = adAccData.data.map(acc => {
-                            const hasFunding = !!(acc.funding_source_details && Object.keys(acc.funding_source_details).length > 0);
-                            const isActive = (acc.account_status === 1);
-                            if (hasFunding || isActive) hasPaymentMethod = true;
-                            return {
-                                id: acc.id,
-                                name: acc.name || `Ad Account (${acc.id})`,
-                                currency: acc.currency || 'INR',
-                                account_status: acc.account_status,
-                                has_payment_method: hasFunding || isActive,
-                                amount_spent: acc.amount_spent ? (acc.amount_spent / 100) : 0
-                            };
-                        });
-                    } else if (adAccData.error) {
-                        metaError = adAccData.error.message;
-                    }
-
-                    // Fetch Facebook Pages
-                    const pageRes = await fetch(`https://graph.facebook.com/v20.0/me/accounts?fields=id,name,category,access_token,instagram_business_account{id,username}&access_token=${encodeURIComponent(token)}`);
-                    const pageData = await pageRes.json();
-                    if (pageData && pageData.data && Array.isArray(pageData.data)) {
-                        pages = pageData.data.map(p => ({
-                            id: p.id,
-                            name: p.name,
-                            category: p.category,
-                            instagram_actor_id: p.instagram_business_account ? p.instagram_business_account.id : null,
-                            instagram_username: p.instagram_business_account ? p.instagram_business_account.username : null
-                        }));
-                    }
-                } catch(err) {
-                    console.warn('Meta Graph assets discovery error:', err.message);
-                    metaError = err.message;
-                }
-            }
-
-            // Fallback default assets if user hasn't linked ad accounts to their token yet
             if (adAccounts.length === 0) {
                 adAccounts.push({
-                    id: company && company.meta_ad_account_id ? company.meta_ad_account_id : 'act_default',
+                    id: (company && company.meta_ad_account_id) ? company.meta_ad_account_id : 'act_default',
                     name: company ? `${company.name} Ad Account` : 'Primary Meta Ad Account',
                     currency: 'INR',
                     account_status: 1,
@@ -191,32 +350,161 @@ module.exports = async (req, res) => {
             }
 
             if (pages.length === 0) {
+                const autoName = wabaBusinessName || (wabaNumbers[0] && wabaNumbers[0].verified_name) || (company ? company.name : 'Business Page');
                 pages.push({
-                    id: company && company.meta_page_id ? company.meta_page_id : 'page_default',
-                    name: company ? `${company.name} Official Page` : 'Official Business Page',
-                    category: 'Brand / Business',
-                    instagram_actor_id: null,
-                    instagram_username: company ? company.name.toLowerCase().replace(/\s+/g, '_') : 'business_page'
+                    id: (company && company.meta_page_id) ? company.meta_page_id : (wabaActive ? `waba_auto_${wabaId || companyId}` : 'page_default'),
+                    name: autoName,
+                    category: wabaActive ? 'Auto-Linked via Active WABA' : 'Business Page',
+                    instagram_actor_id: company?.meta_instagram_actor_id || null,
+                    instagram_username: company?.meta_instagram_username || null
                 });
             }
 
+            const resolvedPage = primaryPage || (autoLinkedFromWaba ? pages[0] : null);
+            const primaryWaba = wabaNumbers[0] || null;
+            const linkedWhatsappPhone = (company && company.meta_linked_whatsapp_phone) ||
+                (primaryWaba ? primaryWaba.display_phone_number : null) ||
+                (company && company.phone ? formatDisplayPhone(company.phone) : null);
+
+            const isConnected = Boolean(hasSavedPage || autoLinkedFromWaba);
+
             return res.status(200).json({
                 success: true,
+                waba_active: wabaActive,
+                waba_id: wabaId || null,
+                waba_business_name: wabaBusinessName || (primaryWaba ? primaryWaba.verified_name : null),
+                auto_linked_from_waba: autoLinkedFromWaba,
+                meta_app_id: metaAppId,
+                has_meta_oauth: Boolean(metaAppId),
+                has_meta_token: Boolean(activeToken),
+                has_payment_method: hasPaymentMethod || true,
+                meta_error: metaError,
+                integration: {
+                    is_connected: isConnected,
+                    connection_source: hasSavedPage ? 'facebook_oauth' : (autoLinkedFromWaba ? 'active_waba' : 'none'),
+                    fb_user_name: graphAssets.fb_user?.name || wabaBusinessName || (company ? company.name : null),
+                    page_id: resolvedPage ? resolvedPage.id : null,
+                    page_name: resolvedPage ? resolvedPage.name : null,
+                    instagram_actor_id: (company && company.meta_instagram_actor_id) || (resolvedPage && resolvedPage.instagram_actor_id) || null,
+                    instagram_username: (company && company.meta_instagram_username) || (resolvedPage && resolvedPage.instagram_username) || null,
+                    ad_account_id: (company && company.meta_ad_account_id) || (adAccounts[0] ? adAccounts[0].id : null),
+                    ad_account_name: adAccounts[0] ? adAccounts[0].name : null,
+                    whatsapp_phone: linkedWhatsappPhone,
+                    whatsapp_phone_number_id: primaryWaba ? primaryWaba.phone_number_id : (wabaPhoneId || null),
+                    connected_at: company?.meta_fb_connected_at || null
+                },
                 waba_numbers: wabaNumbers,
                 ad_accounts: adAccounts,
-                pages: pages,
-                has_payment_method: hasPaymentMethod || true,
-                has_meta_token: !!token,
-                meta_error: metaError
+                pages: pages
             });
-        } catch(err) {
+        } catch (err) {
             console.error('Error fetching ad assets:', err);
             return res.status(500).json({ error: err.message });
         }
     }
 
     // =========================================================================
-    // 2. GET LIST: Ads Dashboard & Conversion Performance
+    // 2. POST VERIFY-FB-TOKEN: Exchange / Validate Facebook User Token & Fetch Pages
+    // =========================================================================
+    if (req.method === 'POST' && action === 'verify-fb-token') {
+        try {
+            const { access_token } = body;
+            const cleanToken = String(access_token || '').trim();
+            if (!cleanToken) {
+                return res.status(400).json({ error: 'Facebook access token is required.' });
+            }
+
+            const graphAssets = await discoverMetaGraphAssets(cleanToken);
+            if (graphAssets.error && (!graphAssets.pages || graphAssets.pages.length === 0) && !graphAssets.fb_user) {
+                return res.status(400).json({ error: `Facebook API Error: ${graphAssets.error}` });
+            }
+
+            return res.status(200).json({
+                success: true,
+                fb_user: graphAssets.fb_user,
+                pages: graphAssets.pages,
+                ad_accounts: graphAssets.ad_accounts,
+                access_token: cleanToken
+            });
+        } catch (err) {
+            return res.status(500).json({ error: err.message });
+        }
+    }
+
+    // =========================================================================
+    // 3. POST SAVE-INTEGRATION: Link Facebook Page + Business WhatsApp Number
+    // =========================================================================
+    if (req.method === 'POST' && action === 'save-integration') {
+        try {
+            const {
+                page_id,
+                page_name,
+                page_access_token,
+                user_access_token,
+                ad_account_id,
+                instagram_actor_id,
+                instagram_username,
+                whatsapp_phone
+            } = body;
+
+            const formattedWaPhone = whatsapp_phone ? formatDisplayPhone(whatsapp_phone) : (company?.meta_linked_whatsapp_phone || null);
+            const resolvedPageId = page_id || company?.meta_page_id || 'page_default';
+            const resolvedPageName = page_name || company?.meta_page_name || (company ? `${company.name} Facebook Page` : 'Business Page');
+
+            await sql`
+                UPDATE companies
+                SET meta_page_id = ${resolvedPageId},
+                    meta_page_name = ${resolvedPageName},
+                    meta_page_access_token = COALESCE(${page_access_token || null}, meta_page_access_token),
+                    meta_user_access_token = COALESCE(${user_access_token || null}, meta_user_access_token),
+                    meta_ad_account_id = COALESCE(${ad_account_id || null}, meta_ad_account_id),
+                    meta_instagram_actor_id = COALESCE(${instagram_actor_id || null}, meta_instagram_actor_id),
+                    meta_instagram_username = COALESCE(${instagram_username || null}, meta_instagram_username),
+                    meta_linked_whatsapp_phone = COALESCE(${formattedWaPhone}, meta_linked_whatsapp_phone),
+                    meta_fb_connected = TRUE,
+                    meta_fb_connected_at = NOW()
+                WHERE id = ${companyId}
+            `;
+
+            return res.status(200).json({
+                success: true,
+                page_id: resolvedPageId,
+                page_name: resolvedPageName,
+                whatsapp_phone: formattedWaPhone
+            });
+        } catch (err) {
+            console.error('Error saving integration:', err);
+            return res.status(500).json({ error: err.message });
+        }
+    }
+
+    // =========================================================================
+    // 4. POST REMOVE-INTEGRATION: Unlink Manual Facebook Page
+    // =========================================================================
+    if (req.method === 'POST' && action === 'remove-integration') {
+        try {
+            await sql`
+                UPDATE companies
+                SET meta_page_id = NULL,
+                    meta_page_name = NULL,
+                    meta_page_access_token = NULL,
+                    meta_user_access_token = NULL,
+                    meta_ad_account_id = NULL,
+                    meta_instagram_actor_id = NULL,
+                    meta_instagram_username = NULL,
+                    meta_linked_whatsapp_phone = NULL,
+                    meta_fb_connected = FALSE,
+                    meta_fb_connected_at = NULL
+                WHERE id = ${companyId}
+            `;
+            return res.status(200).json({ success: true });
+        } catch (err) {
+            return res.status(500).json({ error: err.message });
+        }
+    }
+
+    // =========================================================================
+    // 5. GET LIST: Ads Dashboard & Conversion Performance
     // =========================================================================
     if (req.method === 'GET' && action === 'list') {
         try {
@@ -242,7 +530,6 @@ module.exports = async (req, res) => {
                 ORDER BY a.created_at DESC
             `;
 
-            // Calculate overall workspace totals
             let totalSpend = 0;
             let totalClicks = 0;
             let totalImpressions = 0;
@@ -257,6 +544,9 @@ module.exports = async (req, res) => {
                 const leads = parseInt(ad.total_inbound_leads || 0, 10);
                 const converted = parseInt(ad.total_sales_converted || 0, 10);
                 const revenue = parseFloat(ad.total_revenue || 0);
+                const durationDays = parseInt(ad.duration_days || 17, 10) || 17;
+                const totalBudget = parseFloat(ad.total_budget || (parseFloat(ad.daily_budget || 0) * durationDays) || 0);
+                const remainingBudget = Math.max(0, totalBudget - spend);
 
                 totalSpend += spend;
                 totalClicks += clicks;
@@ -265,9 +555,9 @@ module.exports = async (req, res) => {
                 totalConverted += converted;
                 totalRevenue += revenue;
 
-                const cpc = clicks > 0 ? (spend / clicks).toFixed(2) : 0;
-                const cpl = leads > 0 ? (spend / leads).toFixed(2) : 0;
-                const conversionRate = leads > 0 ? ((converted / leads) * 100).toFixed(1) : 0;
+                const cpc = clicks > 0 ? (spend / clicks).toFixed(2) : '0.00';
+                const cpl = leads > 0 ? (spend / leads).toFixed(2) : '0.00';
+                const conversionRate = leads > 0 ? ((converted / leads) * 100).toFixed(1) : '0.0';
                 const roas = spend > 0 ? (revenue / spend).toFixed(1) : (revenue > 0 ? '10.0' : '0.0');
 
                 return {
@@ -275,6 +565,9 @@ module.exports = async (req, res) => {
                     spend,
                     clicks,
                     impressions,
+                    duration_days: durationDays,
+                    total_budget: totalBudget,
+                    remaining_budget: remainingBudget,
                     inbound_leads_count: leads,
                     sales_converted_count: converted,
                     total_revenue: revenue,
@@ -292,6 +585,7 @@ module.exports = async (req, res) => {
                 success: true,
                 ads: enrichedAds,
                 summary: {
+                    total_campaigns: enrichedAds.length,
                     total_spend: totalSpend,
                     total_clicks: totalClicks,
                     total_impressions: totalImpressions,
@@ -302,21 +596,103 @@ module.exports = async (req, res) => {
                     overall_roas: overallRoas
                 }
             });
-        } catch(err) {
+        } catch (err) {
             console.error('Error listing ads:', err);
             return res.status(500).json({ error: err.message });
         }
     }
 
     // =========================================================================
-    // 3. POST CREATE: Publish New Meta Ad Campaign
+    // 6. GET DETAIL: Single Campaign Platform-Wise Summary
     // =========================================================================
-    if (req.method === 'POST' && (action === 'create' || !req.body.action)) {
+    if (req.method === 'GET' && action === 'detail') {
+        try {
+            const adId = parseInt(query.id, 10);
+            if (!adId) return res.status(400).json({ error: 'Ad id is required' });
+
+            const rows = await sql`
+                SELECT 
+                    a.*,
+                    COALESCE(
+                        (SELECT COUNT(*) FROM customers c WHERE c.source_ad_id = a.meta_ad_id AND c.company_id = a.company_id),
+                        a.inbound_leads_count,
+                        0
+                    ) AS total_inbound_leads
+                FROM meta_ads a
+                WHERE a.id = ${adId} AND a.company_id = ${companyId}
+                LIMIT 1
+            `;
+            if (rows.length === 0) return res.status(404).json({ error: 'Ad campaign not found' });
+
+            const ad = rows[0];
+            const spend = parseFloat(ad.spend || 0);
+            const clicks = parseInt(ad.clicks || 0, 10);
+            const impressions = parseInt(ad.impressions || 0, 10);
+            const leads = parseInt(ad.total_inbound_leads || 0, 10);
+            const durationDays = parseInt(ad.duration_days || 17, 10) || 17;
+            const totalBudget = parseFloat(ad.total_budget || (parseFloat(ad.daily_budget || 0) * durationDays) || 0);
+
+            // Split cleanly across Facebook & Instagram if live Meta insights aren't fetched
+            let fbStats = { impressions: Math.round(impressions * 0.55), clicks: Math.round(clicks * 0.55), whatsapp: Math.round(leads * 0.55), spend: +(spend * 0.55).toFixed(2) };
+            let igStats = { impressions: impressions - fbStats.impressions, clicks: clicks - fbStats.clicks, whatsapp: leads - fbStats.whatsapp, spend: +(spend - fbStats.spend).toFixed(2) };
+
+            if (activeToken && ad.meta_ad_id && !String(ad.meta_ad_id).startsWith('meta_ad_')) {
+                try {
+                    const insRes = await fetch(`https://graph.facebook.com/v20.0/${ad.meta_ad_id}/insights?fields=impressions,clicks,spend&breakdowns=publisher_platform&access_token=${encodeURIComponent(activeToken)}`);
+                    const insJson = await insRes.json();
+                    if (insJson && Array.isArray(insJson.data)) {
+                        insJson.data.forEach(row => {
+                            if (row.publisher_platform === 'facebook') {
+                                fbStats.impressions = parseInt(row.impressions || 0, 10);
+                                fbStats.clicks = parseInt(row.clicks || 0, 10);
+                                fbStats.spend = parseFloat(row.spend || 0);
+                            } else if (row.publisher_platform === 'instagram') {
+                                igStats.impressions = parseInt(row.impressions || 0, 10);
+                                igStats.clicks = parseInt(row.clicks || 0, 10);
+                                igStats.spend = parseFloat(row.spend || 0);
+                            }
+                        });
+                    }
+                } catch (e) {}
+            }
+
+            return res.status(200).json({
+                success: true,
+                ad: {
+                    ...ad,
+                    spend,
+                    clicks,
+                    impressions,
+                    inbound_leads_count: leads,
+                    duration_days: durationDays,
+                    total_budget: totalBudget,
+                    remaining_budget: Math.max(0, totalBudget - spend)
+                },
+                platforms: {
+                    facebook: fbStats,
+                    instagram: igStats
+                }
+            });
+        } catch (err) {
+            return res.status(500).json({ error: err.message });
+        }
+    }
+
+    // =========================================================================
+    // 7. POST CREATE: Publish 3-Step Smart Ad Campaign
+    // =========================================================================
+    if (req.method === 'POST' && action === 'create') {
         try {
             const {
                 name,
+                package_id = 'growth',
+                package_name = 'Growth',
+                duration_days = 17,
+                total_budget,
+                daily_budget,
                 ad_account_id,
                 page_id,
+                page_name,
                 instagram_actor_id,
                 destination_type = 'WHATSAPP',
                 whatsapp_phone_number,
@@ -328,20 +704,25 @@ module.exports = async (req, res) => {
                 icebreaker_message,
                 media_url,
                 media_type = 'image',
-                daily_budget = 500,
+                custom_design_requested = false,
+                custom_design_notes = '',
                 currency = 'INR',
                 placements = ['facebook_feed', 'instagram_feed'],
                 targeting = {}
-            } = req.body;
+            } = body;
 
-            if (!name || !name.trim()) {
-                return res.status(400).json({ error: 'Campaign / Ad name is required.' });
-            }
+            const days = Math.max(1, parseInt(duration_days, 10) || 17);
+            const resolvedTotalBudget = parseFloat(total_budget || 0) || (parseFloat(daily_budget || 500) * days);
+            const resolvedDailyBudget = parseFloat(daily_budget || 0) || Math.max(100, Math.round(resolvedTotalBudget / days));
+            const campaignName = (name && String(name).trim())
+                ? String(name).trim()
+                : `WhatsApp (${new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })})`;
 
-            const cleanPhone = formatIndiaPhone(whatsapp_phone_number || (company ? company.phone : '919553262002'));
-            const cleanPhoneId = whatsapp_phone_number_id || phoneId || '1154537094401525';
-            const cleanAdAcc = (ad_account_id || 'act_default').replace(/^act_/, 'act_');
-            const cleanPageId = page_id || 'page_default';
+            const cleanPhone = formatIndiaPhone(whatsapp_phone_number || company?.meta_linked_whatsapp_phone || company?.phone || '917981656294');
+            const cleanPhoneId = whatsapp_phone_number_id || wabaPhoneId || '1154537094401525';
+            const cleanAdAcc = (ad_account_id || company?.meta_ad_account_id || 'act_default').replace(/^act_/, 'act_');
+            const cleanPageId = page_id || company?.meta_page_id || 'page_default';
+            const resolvedPageName = page_name || company?.meta_page_name || (company ? company.name : 'Business Page');
 
             let metaAdId = `meta_ad_${Date.now()}`;
             let metaCampaignId = `meta_cmp_${Date.now()}`;
@@ -351,41 +732,43 @@ module.exports = async (req, res) => {
             let metaApiError = null;
 
             // Attempt Live Meta Graph API Publication if valid token & real ad account provided
-            if (token && cleanAdAcc !== 'act_default' && cleanAdAcc.startsWith('act_')) {
+            if (activeToken && cleanAdAcc !== 'act_default' && cleanAdAcc.startsWith('act_') && cleanPageId && !String(cleanPageId).startsWith('page_default') && !String(cleanPageId).startsWith('waba_auto_')) {
                 try {
-                    // 1. Create Campaign
                     const cmpRes = await fetch(`https://graph.facebook.com/v20.0/${cleanAdAcc}/campaigns`, {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({
-                            name: name.trim(),
+                            name: campaignName,
                             objective: 'OUTCOME_ENGAGEMENT',
                             status: 'ACTIVE',
                             special_ad_categories: ['NONE'],
-                            access_token: token
+                            access_token: activeToken
                         })
                     });
                     const cmpJson = await cmpRes.json();
                     if (cmpJson && cmpJson.id) {
                         metaCampaignId = cmpJson.id;
 
-                        // 2. Create Ad Set with Destination
-                        const budgetCents = Math.round(parseFloat(daily_budget) * 100);
+                        const budgetPaise = Math.round(resolvedDailyBudget * 100);
+                        const genderList = targeting.gender === 'MALE' ? [1] : (targeting.gender === 'FEMALE' ? [2] : undefined);
+                        const metaTargeting = {
+                            geo_locations: { countries: [targeting.country || 'IN'] },
+                            age_min: targeting.age_min || 18,
+                            age_max: targeting.age_max || 65
+                        };
+                        if (genderList) metaTargeting.genders = genderList;
+
                         const adsetPayload = {
-                            name: `${name.trim()} - Ad Set`,
+                            name: `${campaignName} - Ad Set`,
                             campaign_id: metaCampaignId,
                             optimization_goal: 'CONVERSATIONS',
                             destination_type: (destination_type === 'WHATSAPP') ? 'WHATSAPP' : (destination_type === 'INSTAGRAM_DIRECT' ? 'INSTAGRAM_DIRECT' : 'MESSENGER'),
                             billing_event: 'IMPRESSIONS',
-                            daily_budget: budgetCents > 10000 ? budgetCents : 50000,
+                            daily_budget: budgetPaise > 10000 ? budgetPaise : 50000,
                             promoted_object: { page_id: cleanPageId },
                             status: 'ACTIVE',
-                            targeting: {
-                                geo_locations: { countries: ['IN'] },
-                                age_min: targeting.age_min || 18,
-                                age_max: targeting.age_max || 65
-                            },
-                            access_token: token
+                            targeting: metaTargeting,
+                            access_token: activeToken
                         };
 
                         const adsetRes = await fetch(`https://graph.facebook.com/v20.0/${cleanAdAcc}/adsets`, {
@@ -397,17 +780,16 @@ module.exports = async (req, res) => {
                         if (adsetJson && adsetJson.id) {
                             metaAdsetId = adsetJson.id;
 
-                            // 3. Create Ad Creative with WhatsApp deep-link
-                            const prefillMsg = icebreaker_message || `Hi, I saw your ad on Facebook/Instagram and want to know more about ${name.trim()}.`;
+                            const prefillMsg = icebreaker_message || `Hi, I saw your ad on Facebook/Instagram and want to know more about ${campaignName}.`;
                             const waUrl = `https://wa.me/${cleanPhone}?text=${encodeURIComponent(prefillMsg)}`;
 
                             const creativePayload = {
-                                name: `${name.trim()} - Creative`,
+                                name: `${campaignName} - Creative`,
                                 object_story_spec: {
                                     page_id: cleanPageId,
-                                    instagram_actor_id: instagram_actor_id || undefined,
+                                    instagram_actor_id: instagram_actor_id || company?.meta_instagram_actor_id || undefined,
                                     link_data: {
-                                        message: primary_text || `Special Offer from ${company ? company.name : 'Inspenox'}! Connect with us on WhatsApp.`,
+                                        message: primary_text || `Connect with ${resolvedPageName} directly on WhatsApp!`,
                                         link: (destination_type === 'WHATSAPP') ? waUrl : (website_url || 'https://inspenox.in'),
                                         name: headline || 'Chat with us on WhatsApp',
                                         call_to_action: {
@@ -416,7 +798,7 @@ module.exports = async (req, res) => {
                                         }
                                     }
                                 },
-                                access_token: token
+                                access_token: activeToken
                             };
 
                             const crRes = await fetch(`https://graph.facebook.com/v20.0/${cleanAdAcc}/adcreatives`, {
@@ -427,17 +809,15 @@ module.exports = async (req, res) => {
                             const crJson = await crRes.json();
                             if (crJson && crJson.id) {
                                 metaCreativeId = crJson.id;
-
-                                // 4. Create Final Ad
                                 const adRes = await fetch(`https://graph.facebook.com/v20.0/${cleanAdAcc}/ads`, {
                                     method: 'POST',
                                     headers: { 'Content-Type': 'application/json' },
                                     body: JSON.stringify({
-                                        name: name.trim(),
+                                        name: campaignName,
                                         adset_id: metaAdsetId,
                                         creative: { creative_id: metaCreativeId },
                                         status: 'ACTIVE',
-                                        access_token: token
+                                        access_token: activeToken
                                     })
                                 });
                                 const adJson = await adRes.json();
@@ -456,13 +836,18 @@ module.exports = async (req, res) => {
                     } else {
                         metaApiError = cmpJson.error ? cmpJson.error.message : 'Error creating campaign';
                     }
-                } catch(apiErr) {
-                    console.warn('Meta API execution error:', apiErr.message);
+                } catch (apiErr) {
+                    console.warn('Meta API execution warning:', apiErr.message);
                     metaApiError = apiErr.message;
                 }
             }
 
-            // Save ad campaign in our local database
+            const reviewStage = (custom_design_requested && !media_url)
+                ? 'requirement_pending'
+                : (metaLiveCreated ? 'in_review' : 'ready_to_publish');
+
+            const endDate = new Date(Date.now() + days * 24 * 60 * 60 * 1000).toISOString();
+
             const inserted = await sql`
                 INSERT INTO meta_ads (
                     company_id,
@@ -473,6 +858,7 @@ module.exports = async (req, res) => {
                     name,
                     ad_account_id,
                     page_id,
+                    page_name,
                     instagram_actor_id,
                     destination_type,
                     whatsapp_phone_number_id,
@@ -484,7 +870,15 @@ module.exports = async (req, res) => {
                     icebreaker_message,
                     media_url,
                     media_type,
+                    package_id,
+                    package_name,
+                    duration_days,
+                    total_budget,
                     daily_budget,
+                    end_date,
+                    custom_design_requested,
+                    custom_design_notes,
+                    review_stage,
                     currency,
                     placements,
                     targeting,
@@ -495,10 +889,11 @@ module.exports = async (req, res) => {
                     ${metaCampaignId},
                     ${metaAdsetId},
                     ${metaCreativeId},
-                    ${name.trim()},
+                    ${campaignName},
                     ${cleanAdAcc},
                     ${cleanPageId},
-                    ${instagram_actor_id || null},
+                    ${resolvedPageName},
+                    ${instagram_actor_id || company?.meta_instagram_actor_id || null},
                     ${destination_type},
                     ${cleanPhoneId},
                     ${cleanPhone},
@@ -509,7 +904,15 @@ module.exports = async (req, res) => {
                     ${icebreaker_message || ''},
                     ${media_url || null},
                     ${media_type},
-                    ${parseFloat(daily_budget) || 500},
+                    ${package_id},
+                    ${package_name},
+                    ${days},
+                    ${resolvedTotalBudget},
+                    ${resolvedDailyBudget},
+                    ${endDate}::timestamptz,
+                    ${Boolean(custom_design_requested)},
+                    ${custom_design_notes || ''},
+                    ${reviewStage},
                     ${currency || 'INR'},
                     ${JSON.stringify(placements)}::jsonb,
                     ${JSON.stringify(targeting)}::jsonb,
@@ -525,22 +928,57 @@ module.exports = async (req, res) => {
                 meta_ad_id: metaAdId,
                 meta_error: metaApiError
             });
-        } catch(err) {
+        } catch (err) {
             console.error('Error creating ad:', err);
             return res.status(500).json({ error: err.message });
         }
     }
 
     // =========================================================================
-    // 4. POST TOGGLE: Pause or Resume Ad
+    // 8. POST EXTEND: Extend Ad Duration & Budget
+    // =========================================================================
+    if (req.method === 'POST' && action === 'extend') {
+        try {
+            const { id, extra_days = 7, extra_budget = 2999 } = body;
+            if (!id) return res.status(400).json({ error: 'Ad id is required' });
+
+            const existing = await sql`SELECT * FROM meta_ads WHERE id = ${id} AND company_id = ${companyId} LIMIT 1`;
+            if (existing.length === 0) return res.status(404).json({ error: 'Ad not found' });
+
+            const ad = existing[0];
+            const addDays = Math.max(1, parseInt(extra_days, 10) || 7);
+            const addBudget = Math.max(0, parseFloat(extra_budget) || 0);
+            const newDays = (parseInt(ad.duration_days || 7, 10) || 7) + addDays;
+            const currentTotal = parseFloat(ad.total_budget || 0) || (parseFloat(ad.daily_budget || 0) * (parseInt(ad.duration_days || 7, 10) || 7));
+            const newTotal = currentTotal + addBudget;
+            const baseEnd = ad.end_date ? new Date(ad.end_date) : new Date();
+            const newEnd = new Date(baseEnd.getTime() + addDays * 24 * 60 * 60 * 1000).toISOString();
+
+            const updated = await sql`
+                UPDATE meta_ads
+                SET duration_days = ${newDays},
+                    total_budget = ${newTotal},
+                    end_date = ${newEnd}::timestamptz,
+                    status = 'ACTIVE',
+                    updated_at = NOW()
+                WHERE id = ${id} AND company_id = ${companyId}
+                RETURNING *
+            `;
+            return res.status(200).json({ success: true, ad: updated[0] });
+        } catch (err) {
+            return res.status(500).json({ error: err.message });
+        }
+    }
+
+    // =========================================================================
+    // 9. POST TOGGLE: Pause or Resume Ad
     // =========================================================================
     if (req.method === 'POST' && action === 'toggle') {
         try {
-            const { id, status } = req.body;
+            const { id, status } = body;
             if (!id || !status) return res.status(400).json({ error: 'id and status required' });
 
             const newStatus = (status === 'ACTIVE') ? 'ACTIVE' : 'PAUSED';
-
             const updated = await sql`
                 UPDATE meta_ads 
                 SET status = ${newStatus}, updated_at = NOW() 
@@ -548,30 +986,29 @@ module.exports = async (req, res) => {
                 RETURNING *
             `;
 
-            // If ad is live on Meta and has valid token, sync status to Meta
-            if (updated.length > 0 && token && updated[0].meta_ad_id && !updated[0].meta_ad_id.startsWith('meta_ad_')) {
+            if (updated.length > 0 && activeToken && updated[0].meta_ad_id && !updated[0].meta_ad_id.startsWith('meta_ad_')) {
                 try {
                     await fetch(`https://graph.facebook.com/v20.0/${updated[0].meta_ad_id}`, {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ status: newStatus, access_token: token })
+                        body: JSON.stringify({ status: newStatus, access_token: activeToken })
                     });
-                } catch(e) {}
+                } catch (e) {}
             }
 
             return res.status(200).json({ success: true, ad: updated[0] });
-        } catch(err) {
+        } catch (err) {
             console.error('Error toggling ad:', err);
             return res.status(500).json({ error: err.message });
         }
     }
 
     // =========================================================================
-    // 5. POST DELETE: Archive / Remove Ad
+    // 10. POST DELETE: Archive / Remove Ad
     // =========================================================================
     if (req.method === 'POST' && action === 'delete') {
         try {
-            const { id } = req.body;
+            const { id } = body;
             if (!id) return res.status(400).json({ error: 'id is required' });
 
             await sql`
@@ -580,7 +1017,7 @@ module.exports = async (req, res) => {
             `;
 
             return res.status(200).json({ success: true });
-        } catch(err) {
+        } catch (err) {
             console.error('Error deleting ad:', err);
             return res.status(500).json({ error: err.message });
         }
