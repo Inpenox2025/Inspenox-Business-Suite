@@ -10363,3 +10363,48 @@ td.empty-state .empty-state-desc,
     border-color: var(--primary);
     background: var(--primary-light);
 }
+
+/* Loading Spinners & Confirm Dialog */
+@keyframes smartSpin {
+    0% { transform: rotate(0deg); }
+    100% { transform: rotate(360deg); }
+}
+
+.smart-spinner {
+    display: inline-block;
+    width: 14px;
+    height: 14px;
+    border: 2px solid currentColor;
+    border-right-color: transparent;
+    border-radius: 50%;
+    animation: smartSpin 0.65s linear infinite;
+    vertical-align: middle;
+    flex-shrink: 0;
+}
+
+.smart-btn-loading {
+    opacity: 0.78 !important;
+    cursor: wait !important;
+    pointer-events: none !important;
+    display: inline-flex !important;
+    align-items: center;
+    justify-content: center;
+    gap: 0.45rem;
+}
+
+.smart-billing-banner {
+    padding: 0.9rem 1rem;
+    border-radius: 12px;
+    background: rgba(16, 185, 129, 0.08);
+    border: 1px solid rgba(16, 185, 129, 0.28);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.85rem;
+    flex-wrap: wrap;
+}
+
+.smart-billing-banner.needs-payment {
+    background: rgba(245, 158, 11, 0.08);
+    border-color: rgba(245, 158, 11, 0.35);
+}

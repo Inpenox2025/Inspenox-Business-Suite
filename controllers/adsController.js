@@ -108,6 +108,84 @@
         }
     }
 
+    let smartConfirmCallback = null;
+
+    function resolveButtonEl(btnOrId) {
+        if (!btnOrId) return null;
+        if (typeof btnOrId === 'string') return document.getElementById(btnOrId);
+        return btnOrId && btnOrId.nodeType === 1 ? btnOrId : null;
+    }
+
+    function setButtonLoading(btnOrId, isLoading, loadingLabel = 'Processing...') {
+        const el = resolveButtonEl(btnOrId);
+        if (!el) return;
+        if (isLoading) {
+            if (el.dataset.origHtml === undefined) {
+                el.dataset.origHtml = el.innerHTML;
+                el.dataset.origDisabled = el.disabled ? '1' : '0';
+            }
+            el.disabled = true;
+            el.classList.add('smart-btn-loading');
+            el.innerHTML = `<span class="smart-spinner"></span><span>${escapeHTML(loadingLabel)}</span>`;
+        } else {
+            if (el.dataset.origHtml !== undefined) {
+                el.innerHTML = el.dataset.origHtml;
+                el.disabled = el.dataset.origDisabled === '1';
+                delete el.dataset.origHtml;
+                delete el.dataset.origDisabled;
+            } else {
+                el.disabled = false;
+            }
+            el.classList.remove('smart-btn-loading');
+        }
+    }
+
+    async function withButtonLoading(btnOrId, loadingLabel, asyncFn) {
+        setButtonLoading(btnOrId, true, loadingLabel);
+        try {
+            return await asyncFn();
+        } finally {
+            setButtonLoading(btnOrId, false);
+        }
+    }
+
+    function showSmartConfirm({ title = 'Confirm Action', message = 'Are you sure?', icon = '🗑️', confirmText = 'Confirm', confirmClass = 'btn danger', loadingText = 'Processing...', onConfirm }) {
+        setText('smart-confirm-icon', icon);
+        setText('smart-confirm-title', title);
+        setText('smart-confirm-message', message);
+        const okBtn = document.getElementById('smart-confirm-ok-btn');
+        if (okBtn) {
+            okBtn.className = confirmClass;
+            okBtn.textContent = confirmText;
+            delete okBtn.dataset.origHtml;
+            okBtn.disabled = false;
+            okBtn.classList.remove('smart-btn-loading');
+        }
+        smartConfirmCallback = async () => {
+            await withButtonLoading('smart-confirm-ok-btn', loadingText, async () => {
+                if (typeof onConfirm === 'function') await onConfirm();
+            });
+            closeSmartModal('smart-confirm-modal');
+            smartConfirmCallback = null;
+        };
+        openSmartModal('smart-confirm-modal');
+    }
+
+    function cancelSmartConfirm() {
+        smartConfirmCallback = null;
+        closeSmartModal('smart-confirm-modal');
+    }
+    window.cancelSmartConfirm = cancelSmartConfirm;
+
+    async function confirmSmartConfirm() {
+        if (typeof smartConfirmCallback === 'function') {
+            await smartConfirmCallback();
+        } else {
+            closeSmartModal('smart-confirm-modal');
+        }
+    }
+    window.confirmSmartConfirm = confirmSmartConfirm;
+
     function openSmartModal(id) {
         const el = document.getElementById(id);
         if (el) {
@@ -140,15 +218,18 @@
 
         if (tab === 'create') {
             renderWizardLinkedStrip();
+            renderWizardBillingSummary();
         }
     }
     window.switchAdTab = switchAdTab;
 
-    async function loadAds() {
+    async function loadAds(triggerBtn = null) {
+        const refreshEl = triggerBtn || document.getElementById('btn-refresh-ads');
+        setButtonLoading(refreshEl, true, 'Refreshing...');
         const coId = getActiveCompanyId();
         const grid = document.getElementById('ads-cards-grid');
         if (grid) {
-            grid.innerHTML = `<div style="grid-column:1/-1; text-align:center; padding:2.5rem; color:var(--text-muted);"><div class="spinner sm" style="margin:0 auto 0.5rem auto;"></div>Loading Meta Ads &amp; WABA integration status...</div>`;
+            grid.innerHTML = `<div style="grid-column:1/-1; text-align:center; padding:2.5rem; color:var(--text-muted);"><span class="smart-spinner" style="width:22px;height:22px;display:block;margin:0 auto 0.65rem auto;"></span>Loading Meta Ads &amp; account integration...</div>`;
         }
 
         try {
@@ -189,6 +270,8 @@
             if (grid) {
                 grid.innerHTML = `<div style="grid-column:1/-1; padding:1.5rem; color:var(--error);">Error connecting to Smart Ads API: ${escapeHTML(err.message)}</div>`;
             }
+        } finally {
+            setButtonLoading(refreshEl, false);
         }
     }
     window.loadAds = loadAds;
@@ -224,7 +307,7 @@
         discoveredPages = (assets.pages || []).filter(p => p && p.id && p.id !== 'page_default' && !String(p.id).startsWith('waba_auto_'));
     }
 
-    async function switchActiveWabaNumber(selectedPhone) {
+    async function switchActiveWabaNumber(selectedPhone, triggerEl = null) {
         if (!selectedPhone) return;
         const allWabas = getAvailableWabaNumbers();
         const match = allWabas.find(w => w.display_phone_number === selectedPhone);
@@ -232,6 +315,7 @@
         if (match && match.phone_number_id) {
             currentAdForm.whatsapp_phone_number_id = match.phone_number_id;
         }
+        if (triggerEl) triggerEl.disabled = true;
         try {
             const res = await apiFetch('/api/ads?action=switch-waba', {
                 method: 'POST',
@@ -253,9 +337,115 @@
             }
         } catch (err) {
             toast('Error switching WABA number: ' + err.message, 'error');
+        } finally {
+            if (triggerEl) triggerEl.disabled = false;
         }
     }
     window.switchActiveWabaNumber = switchActiveWabaNumber;
+
+    async function switchActiveAdAccount(adAccountId, triggerEl = null) {
+        if (!adAccountId) return;
+        const allAccounts = (discoveredAdAccounts && discoveredAdAccounts.length > 0 ? discoveredAdAccounts : (adsAssets?.ad_accounts || []))
+            .filter(a => a && a.id && a.id !== 'act_default');
+        const match = allAccounts.find(a => a.id === adAccountId);
+        currentAdForm.ad_account_id = adAccountId;
+        if (triggerEl) triggerEl.disabled = true;
+        try {
+            const res = await apiFetch('/api/ads?action=switch-ad-account', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    company_id: getActiveCompanyId(),
+                    ad_account_id: adAccountId
+                })
+            });
+            const data = await res.json();
+            if (data.success) {
+                if (adsAssets) {
+                    adsAssets.meta_billing_url = data.meta_billing_url || adsAssets.meta_billing_url;
+                    if (adsAssets.integration) {
+                        adsAssets.integration.ad_account_id = data.ad_account_id;
+                        adsAssets.integration.meta_billing_url = data.meta_billing_url;
+                        if (match) {
+                            adsAssets.integration.ad_account_name = match.name;
+                            adsAssets.integration.ad_account_currency = match.currency || 'INR';
+                            adsAssets.integration.ad_account_has_payment = Boolean(match.has_funding || match.has_payment_method);
+                            adsAssets.integration.ad_account_funding_display = match.funding_display || null;
+                        }
+                    }
+                }
+                renderIntegrationViews();
+                renderWizardBillingSummary();
+                toast(`Meta Ad Account switched to ${match?.name || data.ad_account_id}`, 'success');
+            } else {
+                toast(data.error || 'Failed to switch Ad Account', 'error');
+            }
+        } catch (err) {
+            toast('Error switching Ad Account: ' + err.message, 'error');
+        } finally {
+            if (triggerEl) triggerEl.disabled = false;
+        }
+    }
+    window.switchActiveAdAccount = switchActiveAdAccount;
+
+    async function refreshAdBillingStatus(triggerBtn = null) {
+        await withButtonLoading(triggerBtn || 'btn-refresh-billing-status', 'Checking...', async () => {
+            await loadAds();
+        });
+        const hasPay = Boolean(adsAssets?.integration?.ad_account_has_payment || adsAssets?.has_payment_method);
+        toast(
+            hasPay
+                ? 'Meta Ad Account payment method verified and ready!'
+                : 'No active payment method detected yet on Meta. Click "Pay Meta Directly" to add Card / UPI / Funds.',
+            hasPay ? 'success' : 'info'
+        );
+    }
+    window.refreshAdBillingStatus = refreshAdBillingStatus;
+
+    function getMetaBillingUrl() {
+        const assets = adsAssets || {};
+        const integ = assets.integration || {};
+        if (integ.meta_billing_url || assets.meta_billing_url) {
+            return integ.meta_billing_url || assets.meta_billing_url;
+        }
+        const actId = String(currentAdForm.ad_account_id || integ.ad_account_id || '').replace(/^act_/, '').trim();
+        return (actId && actId !== 'default')
+            ? `https://business.facebook.com/billing_hub/payment_settings?asset_id=${encodeURIComponent(actId)}`
+            : 'https://business.facebook.com/latest/billing_hub/';
+    }
+
+    function renderWizardBillingSummary() {
+        const box = document.getElementById('wizard-billing-summary-card');
+        if (!box) return;
+        const integ = adsAssets?.integration || {};
+        const accId = currentAdForm.ad_account_id || integ.ad_account_id || '';
+        const hasRealAcc = Boolean(accId && accId !== 'act_default');
+        const hasPay = Boolean(integ.ad_account_has_payment || adsAssets?.has_payment_method);
+        const total = Number(currentAdForm.total_budget || 0).toLocaleString('en-IN');
+        const daily = Number(currentAdForm.daily_budget || 0).toLocaleString('en-IN');
+        const days = Number(currentAdForm.duration_days || 17);
+        const billingUrl = getMetaBillingUrl();
+
+        box.innerHTML = `
+            <div style="font-size:0.78rem; font-weight:800; color:var(--text-muted); margin-bottom:0.45rem;">
+                💳 DIRECT META BILLING (0% COMMISSION)
+            </div>
+            <div style="font-size:0.86rem; font-weight:700; color:var(--text-main);">
+                Budget: ₹${total} <span style="font-weight:500; color:var(--text-muted); font-size:0.76rem;">(₹${daily}/day × ${days} days)</span>
+            </div>
+            <div style="font-size:0.76rem; color:var(--text-muted); margin-top:0.35rem; line-height:1.45;">
+                Ad Account: <b>${escapeHTML(hasRealAcc ? (integ.ad_account_name || accId) : 'Will link via Facebook Account')}</b>
+                <br>Payment Status: <b style="color:${hasRealAcc ? (hasPay ? '#10b981' : '#f59e0b') : 'var(--text-muted)'};">
+                    ${hasRealAcc ? (hasPay ? (integ.ad_account_funding_display || 'Payment Method Ready') : 'Add Card / UPI / Funds on Meta') : 'Connect Facebook Ad Account'}
+                </b>
+            </div>
+            <div style="margin-top:0.65rem; display:flex; gap:0.45rem; flex-wrap:wrap;">
+                <a href="${escapeHTML(billingUrl)}" target="_blank" rel="noopener noreferrer" class="btn secondary sm" style="text-decoration:none; font-size:0.75rem;">
+                    💳 Pay / Add Funds on Meta ↗
+                </a>
+            </div>
+        `;
+    }
 
     function renderIntegrationViews() {
         const assets = adsAssets || {};
@@ -302,7 +492,7 @@
                             <strong style="color:#f59e0b;">⚡ Connect Your Facebook Page:</strong>
                             <span>${assets.waba_active && suggestedWaPhone ? `Configured WABA <b>${escapeHTML(suggestedWaPhone)}</b> is ready — connect your Facebook Page first to run ads.` : 'Connect your Facebook Page to start running Smart Ads (you can link WhatsApp right away or later).'}</span>
                         </div>
-                        <button type="button" class="smart-btn-primary-sm" onclick="switchAdTab('integrations'); startFacebookIntegrationFlow();">
+                        <button type="button" class="smart-btn-primary-sm" onclick="switchAdTab('integrations'); startFacebookIntegrationFlow(false, this);">
                             Link Facebook Page
                         </button>
                     </div>
@@ -330,7 +520,7 @@
                             <span>Available Business WhatsApp <b>${escapeHTML(selectedOrSuggested || 'Verified')}</b>${wabaList.length > 1 ? ' — switch numbers anytime:' : ''}</span>
                         </div>
                         ${wabaList.length > 1 ? `
-                            <select onchange="switchActiveWabaNumber(this.value)" style="padding:0.4rem 0.7rem; border-radius:8px; background:var(--bg-card); border:1px solid var(--border); color:var(--text-main); font-size:0.8rem; font-weight:600;">
+                            <select onchange="switchActiveWabaNumber(this.value, this)" style="padding:0.4rem 0.7rem; border-radius:8px; background:var(--bg-card); border:1px solid var(--border); color:var(--text-main); font-size:0.8rem; font-weight:600;">
                                 ${optionsHtml}
                             </select>
                         ` : `
@@ -387,6 +577,50 @@
                     }
                 }
 
+                // Direct Meta Ad Account & Budget Payment Status
+                const adAccounts = (discoveredAdAccounts && discoveredAdAccounts.length > 0 ? discoveredAdAccounts : (assets.ad_accounts || []))
+                    .filter(a => a && a.id && a.id !== 'act_default');
+                const actId = integ.ad_account_id && integ.ad_account_id !== 'act_default' ? integ.ad_account_id : (adAccounts[0]?.id || '');
+                const adAccDisp = document.getElementById('int-ad-account-display');
+                const adPayBadge = document.getElementById('int-ad-payment-badge');
+                const adPaySub = document.getElementById('int-ad-payment-sub');
+                const adWrap = document.getElementById('int-ad-account-switcher-wrap');
+                const adSel = document.getElementById('int-ad-account-select');
+                const billingLink = document.getElementById('int-meta-billing-link');
+                const hasPay = Boolean(integ.ad_account_has_payment || assets.has_payment_method);
+
+                if (adAccDisp) {
+                    adAccDisp.textContent = actId
+                        ? `${integ.ad_account_name || 'Meta Ad Account'} (${actId})`
+                        : 'Log in with Facebook to attach your Meta Ad Account';
+                }
+                if (adPayBadge) {
+                    adPayBadge.style.display = 'inline-block';
+                    adPayBadge.textContent = actId
+                        ? (hasPay ? '✅ Payment Method Ready' : '⚠️ Add Payment in Meta')
+                        : '0% Commission • Direct Meta Billing';
+                    adPayBadge.style.color = hasPay ? '#10b981' : (actId ? '#f59e0b' : 'var(--text-muted)');
+                }
+                if (adPaySub) {
+                    const fundTxt = integ.ad_account_funding_display ? `Funding: ${integ.ad_account_funding_display} • ` : '';
+                    adPaySub.textContent = `${fundTxt}Currency: ${integ.ad_account_currency || 'INR'} — Ad budgets are billed directly by Meta with 0% Inspenox commission.`;
+                }
+                if (adWrap && adSel) {
+                    if (adAccounts.length > 0) {
+                        adWrap.style.display = 'block';
+                        adSel.innerHTML = adAccounts.map(a => `
+                            <option value="${escapeHTML(a.id)}" ${a.id === actId ? 'selected' : ''}>
+                                ${escapeHTML(a.name)} (${escapeHTML(a.id)}) &bull; ${escapeHTML(a.currency || 'INR')}
+                            </option>
+                        `).join('');
+                    } else {
+                        adWrap.style.display = 'none';
+                    }
+                }
+                if (billingLink) {
+                    billingLink.href = getMetaBillingUrl();
+                }
+
                 const igBadge = document.getElementById('int-ig-connected-badge');
                 if (igBadge) {
                     if (integ.instagram_username) {
@@ -403,6 +637,7 @@
         }
 
         renderWizardLinkedStrip();
+        renderWizardBillingSummary();
     }
 
     function renderWizardLinkedStrip() {
@@ -415,7 +650,7 @@
         const isPageConnected = Boolean(integ.is_connected && integ.page_id && !String(integ.page_id).startsWith('waba_auto_') && integ.page_id !== 'page_default');
 
         const wabaSelectorHtml = wabaList.length > 1
-            ? `<select onchange="switchActiveWabaNumber(this.value)" style="padding:0.25rem 0.5rem; border-radius:6px; background:var(--bg-card); border:1px solid var(--border); color:var(--text-main); font-size:0.78rem; font-weight:700;">
+            ? `<select onchange="switchActiveWabaNumber(this.value, this)" style="padding:0.25rem 0.5rem; border-radius:6px; background:var(--bg-card); border:1px solid var(--border); color:var(--text-main); font-size:0.78rem; font-weight:700;">
                 ${!linkedWaPhone ? '<option value="">-- Link WABA --</option>' : ''}
                 ${wabaList.map(w => `<option value="${escapeHTML(w.display_phone_number)}" ${w.display_phone_number === linkedWaPhone ? 'selected' : ''}>${escapeHTML(w.display_phone_number)}</option>`).join('')}
                </select>`
@@ -426,7 +661,7 @@
         if (isPageConnected) {
             strip.innerHTML = `
                 <div style="display:flex; align-items:center; gap:0.85rem; flex-wrap:wrap;">
-                    <span>📘 Page: <b>${escapeHTML(integ.page_name)}</b> <a href="javascript:void(0)" onclick="startFacebookIntegrationFlow(true)" class="smart-action-link" style="font-size:0.74rem;">(Switch)</a></span>
+                    <span>📘 Page: <b>${escapeHTML(integ.page_name)}</b> <a href="javascript:void(0)" onclick="startFacebookIntegrationFlow(true, this)" class="smart-action-link" style="font-size:0.74rem;">(Switch)</a></span>
                     <span>💬 WhatsApp: ${wabaSelectorHtml} <a href="javascript:void(0)" onclick="openWaLinkModal()" class="smart-action-link" style="font-size:0.74rem;">(${linkedWaPhone ? 'Edit' : 'Connect WhatsApp'})</a></span>
                 </div>
                 <a href="javascript:void(0)" onclick="switchAdTab('integrations')" class="smart-action-link">Manage Integrations</a>
@@ -437,7 +672,7 @@
                     <span style="color:#f59e0b; font-weight:600;">⚠️ No Facebook Page linked yet.</span>
                     ${suggestedWaPhone ? `<span>💬 WABA Ready: <b>${escapeHTML(suggestedWaPhone)}</b></span>` : ''}
                 </div>
-                <button type="button" class="smart-btn-primary-sm" onclick="startFacebookIntegrationFlow()">
+                <button type="button" class="smart-btn-primary-sm" onclick="startFacebookIntegrationFlow(false, this)">
                     Link Facebook Page
                 </button>
             `;
@@ -574,7 +809,7 @@
                         <button type="button" class="btn secondary sm" onclick="openExtendAdModal(${ad.id})" style="font-size:0.76rem;">
                             Extend Ad
                         </button>
-                        <button type="button" class="smart-btn-primary-sm" onclick="openAdDetail(${ad.id})">
+                        <button type="button" class="smart-btn-primary-sm" onclick="openAdDetail(${ad.id}, this)">
                             See Details &rsaquo;
                         </button>
                     </div>
@@ -710,6 +945,7 @@
 
         const budgetIn = document.getElementById('ad-form-budget');
         if (budgetIn) budgetIn.value = String(pkg.daily);
+        renderWizardBillingSummary();
     }
     window.selectAdPackage = selectAdPackage;
 
@@ -718,6 +954,7 @@
         if (!isNaN(num) && num >= 100) {
             currentAdForm.daily_budget = num;
             currentAdForm.total_budget = Math.round(num * (currentAdForm.duration_days || 17));
+            renderWizardBillingSummary();
         }
     }
     window.onCustomDailyBudgetInput = onCustomDailyBudgetInput;
@@ -938,38 +1175,50 @@
             currentAdForm.name = nameIn.value.trim();
         }
 
-        const btnLaunch = document.getElementById('wizard-btn-launch');
-        if (btnLaunch) {
-            btnLaunch.disabled = true;
-            btnLaunch.textContent = 'Launching Ad...';
-        }
-
-        try {
-            const payload = {
-                ...currentAdForm,
-                company_id: getActiveCompanyId()
-            };
-            const res = await apiFetch('/api/ads?action=create', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(payload)
-            });
-            const data = await res.json();
-            if (data && data.success) {
-                setText('ad-thankyou-message', 'Your Smart Ad has been submitted! Customers clicking your ad on Facebook & Instagram will message you directly on WhatsApp.');
-                openSmartModal('ad-thankyou-modal');
-                await loadAds();
-            } else {
-                toast(data?.error || 'Failed to launch Smart Ad', 'error');
+        await withButtonLoading('wizard-btn-launch', 'Launching Ad...', async () => {
+            try {
+                const payload = {
+                    ...currentAdForm,
+                    company_id: getActiveCompanyId()
+                };
+                const res = await apiFetch('/api/ads?action=create', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+                const data = await res.json();
+                if (data && data.success) {
+                    const billingWrap = document.getElementById('ad-thankyou-billing-wrap');
+                    const billingLink = document.getElementById('btn-thankyou-billing-link');
+                    const billingNote = document.getElementById('ad-thankyou-billing-note');
+                    if (billingLink) billingLink.href = data.meta_billing_url || getMetaBillingUrl();
+                    if (billingWrap) {
+                        const needsBillingCta = Boolean(data.meta_payment_required || !data.meta_live_published || !adsAssets?.integration?.ad_account_has_payment);
+                        billingWrap.style.display = needsBillingCta ? 'block' : 'none';
+                        if (billingNote) {
+                            billingNote.textContent = data.meta_payment_required
+                                ? `Meta requires a payment method on your Ad Account (${data.meta_error || 'Add Card / UPI / Funds'}) before ad delivery starts.`
+                                : 'Ensure your Meta Ad Account has funds or card attached — Meta bills your ad budget directly at 0% commission.';
+                        }
+                    }
+                    setText(
+                        'ad-thankyou-message',
+                        data.meta_live_published
+                            ? 'Congratulations! Your campaign is published live to Meta Ads Manager.'
+                            : 'Your Smart Ad has been submitted! Complete your Meta Ad Account payment (if needed) to start live delivery.'
+                    );
+                    openSmartModal('ad-thankyou-modal');
+                    await loadAds();
+                } else {
+                    toast(data?.error || 'Failed to launch Smart Ad', 'error');
+                    if (data?.needs_whatsapp_link) {
+                        openWaLinkModal();
+                    }
+                }
+            } catch (err) {
+                toast('Error launching ad: ' + err.message, 'error');
             }
-        } catch (err) {
-            toast('Error launching ad: ' + err.message, 'error');
-        } finally {
-            if (btnLaunch) {
-                btnLaunch.disabled = false;
-                btnLaunch.textContent = '🚀 Launch Ad';
-            }
-        }
+        });
     }
     window.publishAd = publishAd;
 
@@ -982,7 +1231,12 @@
     // =========================================================================
     // 4. FACEBOOK PAGE CONNECT + WABA SWITCHER FLOW
     // =========================================================================
-    function startFacebookIntegrationFlow(skipStepsGuide = false) {
+    async function startFacebookIntegrationFlow(skipStepsGuide = false, triggerBtn = null) {
+        if (!adsAssets) {
+            await withButtonLoading(triggerBtn, 'Loading...', async () => {
+                await loadAds();
+            });
+        }
         if (skipStepsGuide) {
             continueFromFbSteps();
         } else {
@@ -999,6 +1253,14 @@
         if (setupBox) setupBox.style.display = 'none';
         const errBox = document.getElementById('fb-oauth-error-box');
         if (errBox) errBox.style.display = 'none';
+        const rereqBtn = document.getElementById('btn-fb-rerequest');
+        if (rereqBtn) rereqBtn.style.display = adsAssets?.meta_app_id ? 'block' : 'none';
+        const noPagesHint = document.getElementById('fb-no-pages-hint');
+        if (noPagesHint) {
+            noPagesHint.textContent = adsAssets?.meta_app_id
+                ? 'Grant Pages permission or enter your Facebook Page details below:'
+                : 'Enter your Facebook Page Name & URL below to connect your Page for ads:';
+        }
         const noPagesHelper = document.getElementById('fb-no-pages-helper');
         if (noPagesHelper) {
             const pagesList = (discoveredPages && discoveredPages.length > 0 ? discoveredPages : (adsAssets?.pages || []))
@@ -1033,26 +1295,39 @@
     }
     window.toggleFbAppSetupBox = toggleFbAppSetupBox;
 
-    function copyFbRedirectUri() {
-        const input = document.getElementById('fb-oauth-redirect-url-display');
+    function copyInputWithFeedback(inputId, triggerBtn, fallbackBtnId, toastMsg) {
+        const input = document.getElementById(inputId);
         if (!input) return;
-        navigator.clipboard?.writeText(input.value).then(() => {
-            toast('Redirect URI copied!', 'success');
-        }).catch(() => {
+        const btn = resolveButtonEl(triggerBtn || fallbackBtnId);
+        const markCopied = () => {
+            if (btn) {
+                const orig = btn.textContent;
+                btn.textContent = '✓ Copied!';
+                setTimeout(() => { btn.textContent = orig; }, 1600);
+            }
+            toast(toastMsg, 'success');
+        };
+        navigator.clipboard?.writeText(input.value).then(markCopied).catch(() => {
             input.select();
             document.execCommand('copy');
-            toast('Redirect URI copied!', 'success');
+            markCopied();
         });
+    }
+
+    function copyFbRedirectUri(triggerBtn = null) {
+        copyInputWithFeedback('fb-oauth-redirect-url-display', triggerBtn, 'btn-copy-fb-redirect', 'Redirect URI copied!');
     }
     window.copyFbRedirectUri = copyFbRedirectUri;
 
-    async function saveMetaAppConfigAndLogin() {
+    async function saveMetaAppConfigAndLogin(triggerBtn = null) {
         const appId = (document.getElementById('fb-setup-app-id')?.value || '').trim();
         const appSecret = (document.getElementById('fb-setup-app-secret')?.value || '').trim();
         if (!/^\d{6,30}$/.test(appId)) {
             toast('Please enter a valid numeric Facebook App ID.', 'warning');
             return;
         }
+        const btnEl = triggerBtn || document.getElementById('btn-fb-save-app');
+        setButtonLoading(btnEl, true, 'Saving Platform App...');
         // Open popup synchronously on click to avoid browser popup-blocker after await fetch
         const preopenedPopup = window.open('about:blank', 'inspenox_fb_oauth', 'width=620,height=720,scrollbars=yes');
         try {
@@ -1077,32 +1352,41 @@
             adsAssets.has_app_secret = Boolean(data.has_app_secret);
             adsAssets.fb_oauth_mode = data.fb_oauth_mode || 'token';
             toggleFbAppSetupBox(false);
-            toast('Facebook App ID saved! Opening Facebook Login...', 'success');
+            toast('Platform Facebook App ID saved for all companies! Opening Facebook Login...', 'success');
             triggerFacebookOAuth({ preopenedPopup });
         } catch (err) {
             if (preopenedPopup && !preopenedPopup.closed) preopenedPopup.close();
             toast('Error saving Meta App ID: ' + err.message, 'error');
+        } finally {
+            setButtonLoading(btnEl, false);
         }
     }
     window.saveMetaAppConfigAndLogin = saveMetaAppConfigAndLogin;
 
-    function triggerFacebookOAuth(opts = {}) {
+    function triggerFacebookOAuth(opts = {}, triggerBtn = null) {
+        const oauthBtn = triggerBtn || (
+            opts.reauth ? document.getElementById('btn-fb-switch-account')
+            : (opts.rerequest ? document.getElementById('btn-fb-rerequest')
+            : (opts.basicScopesOnly ? document.getElementById('btn-fb-retry-basic') : document.getElementById('btn-fb-oauth-login')))
+        );
         const appId = adsAssets?.meta_app_id;
         if (!appId) {
             if (opts.preopenedPopup && !opts.preopenedPopup.closed) opts.preopenedPopup.close();
             const isSuper = typeof window.isSuperAdmin === 'function' && window.isSuperAdmin();
             if (isSuper) {
                 toggleFbAppSetupBox(true);
-                toast('Enter your Facebook App ID below once to enable direct Facebook Login.', 'info');
+                toast('Save your platform Facebook App ID once below to enable direct Facebook Login for all companies.', 'info');
             } else {
                 toggleFbNoPagesHelper(true);
-                toast('Enter your Facebook Page details below to connect your Page.', 'info');
+                toast('Platform Facebook Login popup is pending Admin setup. Enter your Page details below.', 'info');
             }
             return;
         }
 
         const errBox = document.getElementById('fb-oauth-error-box');
         if (errBox) errBox.style.display = 'none';
+
+        setButtonLoading(oauthBtn, true, 'Connecting to Facebook...');
 
         const redirectUri = `${window.location.origin}/fb-callback.html`;
         const scopes = opts.basicScopesOnly
@@ -1123,6 +1407,7 @@
             popup = window.open(oauthUrl, 'inspenox_fb_oauth', 'width=620,height=720,scrollbars=yes');
         }
         if (!popup) {
+            setButtonLoading(oauthBtn, false);
             toast('Popup blocked by browser. Redirecting to Facebook Login in this tab...', 'info');
             window.location.href = oauthUrl;
             return;
@@ -1138,14 +1423,18 @@
             if (handled || !payload) return;
             handled = true;
             cleanup();
-            if (payload.error) {
-                showFbOAuthError(payload.error_description || payload.error);
-                return;
-            }
-            if (payload.code) {
-                await exchangeFbOAuthCode(payload.code, payload.redirect_uri || redirectUri);
-            } else if (payload.access_token) {
-                await handleVerifiedFbToken(payload.access_token);
+            try {
+                if (payload.error) {
+                    showFbOAuthError(payload.error_description || payload.error);
+                    return;
+                }
+                if (payload.code) {
+                    await exchangeFbOAuthCode(payload.code, payload.redirect_uri || redirectUri);
+                } else if (payload.access_token) {
+                    await handleVerifiedFbToken(payload.access_token);
+                }
+            } finally {
+                setButtonLoading(oauthBtn, false);
             }
         };
 
@@ -1161,11 +1450,12 @@
             try {
                 if (popup.closed) {
                     cleanup();
-                    // Check sessionStorage fallback in case postMessage missed
                     const raw = sessionStorage.getItem('inspenox_fb_oauth_payload');
                     if (raw) {
                         sessionStorage.removeItem('inspenox_fb_oauth_payload');
                         await processPayload(JSON.parse(raw));
+                    } else {
+                        setButtonLoading(oauthBtn, false);
                     }
                     return;
                 }
@@ -1192,7 +1482,7 @@
         const errBox = document.getElementById('fb-oauth-error-box');
         const errText = document.getElementById('fb-oauth-error-text');
         if (errBox && errText) {
-            errText.innerHTML = `<b>Facebook Login Error:</b> ${escapeHTML(message)}<br><small style="color:var(--text-muted);">Make sure <code>${escapeHTML(window.location.origin)}/fb-callback.html</code> is added to Valid OAuth Redirect URIs in your Meta App settings.</small>`;
+            errText.innerHTML = `<b>Facebook Login Error:</b> ${escapeHTML(message)}<br><small style="color:var(--text-muted);">Ensure <code>${escapeHTML(window.location.origin)}/fb-callback.html</code> is allowed in your Meta App OAuth Redirect URIs.</small>`;
             errBox.style.display = 'block';
         }
         toast(message, 'error');
@@ -1216,13 +1506,15 @@
         }
     }
 
-    async function connectViaManualFbToken() {
+    async function connectViaManualFbToken(triggerBtn = null) {
         const token = (document.getElementById('fb-manual-token-input')?.value || '').trim();
         if (!token) {
             toast('Please paste a valid Facebook / Meta access token.', 'warning');
             return;
         }
-        await handleVerifiedFbToken(token);
+        await withButtonLoading(triggerBtn || 'btn-fb-manual-token', 'Verifying...', async () => {
+            await handleVerifiedFbToken(token);
+        });
     }
     window.connectViaManualFbToken = connectViaManualFbToken;
 
@@ -1440,64 +1732,60 @@
         return res.json();
     }
 
-    async function saveSelectedFbPageOnly() {
+    async function saveSelectedFbPageOnly(triggerBtn = null) {
         if (!selectedFbPage || !selectedFbPage.id) {
             toast('Please click "Continue with Facebook" and select (or enter) a Facebook Page first.', 'warning');
             return;
         }
-        const btn = document.getElementById('fb-save-page-only-btn');
-        if (btn) {
-            btn.disabled = true;
-            btn.textContent = 'Connecting...';
-        }
-        try {
-            const data = await persistSelectedFacebookPage(selectedFbPage, {
-                clear_whatsapp: !adsAssets?.integration?.whatsapp_phone
-            });
-            if (data.success) {
-                closeSmartModal('fb-connect-modal');
-                await loadAds();
-                toast('Facebook Page connected! You can connect a WhatsApp number to this page anytime.', 'success');
-            } else {
-                toast(data.error || 'Failed to save Facebook Page', 'error');
+        await withButtonLoading(triggerBtn || 'fb-save-page-only-btn', 'Connecting Page...', async () => {
+            try {
+                const data = await persistSelectedFacebookPage(selectedFbPage, {
+                    clear_whatsapp: !adsAssets?.integration?.whatsapp_phone
+                });
+                if (data.success) {
+                    closeSmartModal('fb-connect-modal');
+                    await loadAds();
+                    toast('Facebook Page connected! You can connect a WhatsApp number to this page anytime.', 'success');
+                } else {
+                    toast(data.error || 'Failed to save Facebook Page', 'error');
+                }
+            } catch (err) {
+                toast('Error connecting Facebook Page: ' + err.message, 'error');
             }
-        } catch (err) {
-            toast('Error connecting Facebook Page: ' + err.message, 'error');
-        } finally {
-            if (btn) {
-                btn.disabled = false;
-                btn.textContent = 'Save & Connect Page';
-            }
-        }
+        });
     }
     window.saveSelectedFbPageOnly = saveSelectedFbPageOnly;
 
-    async function confirmSelectedFbPage() {
+    async function confirmSelectedFbPage(triggerBtn = null) {
         if (!selectedFbPage || !selectedFbPage.id) {
             toast('Please click "Continue with Facebook" and select (or enter) a Facebook Page first.', 'warning');
             return;
         }
-        try {
-            const data = await persistSelectedFacebookPage(selectedFbPage, {
-                clear_whatsapp: !adsAssets?.integration?.whatsapp_phone
-            });
-            if (!data.success) {
-                toast(data.error || 'Failed to save Facebook Page', 'error');
-                return;
+        await withButtonLoading(triggerBtn || 'fb-next-wa-btn', 'Saving Page...', async () => {
+            try {
+                const data = await persistSelectedFacebookPage(selectedFbPage, {
+                    clear_whatsapp: !adsAssets?.integration?.whatsapp_phone
+                });
+                if (!data.success) {
+                    toast(data.error || 'Failed to save Facebook Page', 'error');
+                    return;
+                }
+                closeSmartModal('fb-connect-modal');
+                await loadAds();
+                openWaLinkModal();
+            } catch (err) {
+                toast('Error saving Facebook Page: ' + err.message, 'error');
             }
-            closeSmartModal('fb-connect-modal');
-            await loadAds();
-            openWaLinkModal();
-        } catch (err) {
-            toast('Error saving Facebook Page: ' + err.message, 'error');
-        }
+        });
     }
     window.confirmSelectedFbPage = confirmSelectedFbPage;
 
-    function skipWhatsAppLinkForNow() {
-        closeSmartModal('wa-link-modal');
-        toast('Facebook Page connected! Click "Connect WhatsApp" anytime to link a number later.', 'info');
-        loadAds();
+    async function skipWhatsAppLinkForNow(triggerBtn = null) {
+        await withButtonLoading(triggerBtn || 'wa-skip-btn', 'Saving...', async () => {
+            closeSmartModal('wa-link-modal');
+            toast('Facebook Page connected! Click "Connect WhatsApp" anytime to link a number later.', 'info');
+            await loadAds();
+        });
     }
     window.skipWhatsAppLinkForNow = skipWhatsAppLinkForNow;
 
@@ -1541,89 +1829,114 @@
     }
     window.openWaLinkModal = openWaLinkModal;
 
-    async function saveWhatsAppFacebookLink() {
+    async function saveWhatsAppFacebookLink(triggerBtn = null) {
         const phoneVal = (document.getElementById('wa-modal-phone-input')?.value || '').trim();
         if (!phoneVal) {
             toast('Please enter your Business WhatsApp Number.', 'warning');
             return;
         }
-        const savedPageId = selectedFbPage?.id || (adsAssets?.integration?.is_connected ? adsAssets.integration.page_id : null);
-        const savedPageName = selectedFbPage?.name || (adsAssets?.integration?.is_connected ? adsAssets.integration.page_name : null);
+        await withButtonLoading(triggerBtn || 'wa-save-link-btn', 'Linking Number...', async () => {
+            const savedPageId = selectedFbPage?.id || (adsAssets?.integration?.is_connected ? adsAssets.integration.page_id : null);
+            const savedPageName = selectedFbPage?.name || (adsAssets?.integration?.is_connected ? adsAssets.integration.page_name : null);
 
-        // If no Facebook Page is selected yet, update only the configured WABA WhatsApp number cleanly
-        if (!savedPageId) {
-            await switchActiveWabaNumber(phoneVal);
-            closeSmartModal('wa-link-modal');
-            return;
-        }
-
-        const page = selectedFbPage || {
-            id: savedPageId,
-            name: savedPageName,
-            instagram_actor_id: adsAssets?.integration?.instagram_actor_id || null,
-            instagram_username: adsAssets?.integration?.instagram_username || null
-        };
-        try {
-            const data = await persistSelectedFacebookPage(page, { whatsapp_phone: phoneVal });
-            if (data.success) {
+            // If no Facebook Page is selected yet, update only the configured WABA WhatsApp number cleanly
+            if (!savedPageId) {
+                await switchActiveWabaNumber(phoneVal);
                 closeSmartModal('wa-link-modal');
-                setText('ad-thankyou-message', 'Your Facebook Page & Business WhatsApp number have been linked successfully.');
-                openSmartModal('ad-thankyou-modal');
-                await loadAds();
-            } else {
-                toast(data.error || 'Failed to save link', 'error');
+                return;
             }
-        } catch (err) {
-            toast('Error linking number: ' + err.message, 'error');
-        }
+
+            const page = selectedFbPage || {
+                id: savedPageId,
+                name: savedPageName,
+                instagram_actor_id: adsAssets?.integration?.instagram_actor_id || null,
+                instagram_username: adsAssets?.integration?.instagram_username || null
+            };
+            try {
+                const data = await persistSelectedFacebookPage(page, { whatsapp_phone: phoneVal });
+                if (data.success) {
+                    closeSmartModal('wa-link-modal');
+                    const billingWrap = document.getElementById('ad-thankyou-billing-wrap');
+                    const billingLink = document.getElementById('btn-thankyou-billing-link');
+                    if (billingLink) billingLink.href = getMetaBillingUrl();
+                    if (billingWrap) billingWrap.style.display = 'none';
+                    setText('ad-thankyou-message', 'Your Facebook Page & Business WhatsApp number have been linked successfully.');
+                    openSmartModal('ad-thankyou-modal');
+                    await loadAds();
+                } else {
+                    toast(data.error || 'Failed to save link', 'error');
+                }
+            } catch (err) {
+                toast('Error linking number: ' + err.message, 'error');
+            }
+        });
     }
     window.saveWhatsAppFacebookLink = saveWhatsAppFacebookLink;
 
-    async function removeFacebookIntegration() {
-        if (!confirm('Remove this connected Facebook Page?')) return;
-        try {
-            const res = await apiFetch('/api/ads?action=remove-integration', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ company_id: getActiveCompanyId() })
-            });
-            const data = await res.json();
-            if (data.success) {
-                selectedFbPage = null;
-                selectedFbUser = null;
-                selectedFbUserToken = null;
-                discoveredPages = [];
-                toast('Facebook page removed. You can now link a new Facebook Page.', 'info');
-                await loadAds();
+    function removeFacebookIntegration(triggerBtn = null) {
+        const pageName = adsAssets?.integration?.page_name || 'this connected Facebook Page';
+        showSmartConfirm({
+            title: 'Remove Facebook Page?',
+            message: `Are you sure you want to remove "${pageName}"? You can log in with Facebook again anytime to connect a Page or Ad Account.`,
+            icon: '🔌',
+            confirmText: 'Remove Page',
+            confirmClass: 'btn danger',
+            loadingText: 'Removing Page...',
+            onConfirm: async () => {
+                await withButtonLoading(triggerBtn || 'int-fb-remove-btn', 'Removing...', async () => {
+                    try {
+                        const res = await apiFetch('/api/ads?action=remove-integration', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ company_id: getActiveCompanyId() })
+                        });
+                        const data = await res.json();
+                        if (data.success) {
+                            selectedFbPage = null;
+                            selectedFbUser = null;
+                            selectedFbUserToken = null;
+                            discoveredPages = [];
+                            discoveredAdAccounts = [];
+                            toast('Facebook page removed. You can now link any Facebook account & Page.', 'info');
+                            await loadAds();
+                        } else {
+                            toast(data.error || 'Failed to remove integration', 'error');
+                        }
+                    } catch (err) {
+                        toast('Error removing integration: ' + err.message, 'error');
+                    }
+                });
             }
-        } catch (err) {
-            toast('Error removing integration: ' + err.message, 'error');
-        }
+        });
     }
     window.removeFacebookIntegration = removeFacebookIntegration;
 
     // =========================================================================
     // 5. AD DETAIL, PLATFORM SUMMARY & EXTEND AD
     // =========================================================================
-    async function openAdDetail(adId) {
-        switchAdTab('detail');
-        const summaryEl = document.getElementById('ad-detail-summary-card');
-        if (summaryEl) summaryEl.innerHTML = `<div style="text-align:center; padding:2rem; color:var(--text-muted);">Loading campaign insights...</div>`;
-
-        try {
-            const res = await apiFetch(`/api/ads?action=detail&id=${adId}&company_id=${getActiveCompanyId()}`);
-            const data = await res.json();
-            if (!data.success) {
-                if (summaryEl) summaryEl.innerHTML = `<div style="color:var(--error);">${escapeHTML(data.error || 'Failed to load details')}</div>`;
-                return;
+    async function openAdDetail(adId, triggerBtn = null) {
+        await withButtonLoading(triggerBtn, 'Loading...', async () => {
+            switchAdTab('detail');
+            const summaryEl = document.getElementById('ad-detail-summary-card');
+            if (summaryEl) {
+                summaryEl.innerHTML = `<div style="text-align:center; padding:2rem; color:var(--text-muted);"><span class="smart-spinner" style="width:20px;height:20px;display:block;margin:0 auto 0.5rem auto;"></span>Loading campaign insights...</div>`;
             }
-            activeDetailAd = data.ad;
-            activeDetailPlatforms = data.platforms;
-            renderAdDetailSummary();
-            switchDetailPlatform('facebook');
-        } catch (err) {
-            if (summaryEl) summaryEl.innerHTML = `<div style="color:var(--error);">${escapeHTML(err.message)}</div>`;
-        }
+
+            try {
+                const res = await apiFetch(`/api/ads?action=detail&id=${adId}&company_id=${getActiveCompanyId()}`);
+                const data = await res.json();
+                if (!data.success) {
+                    if (summaryEl) summaryEl.innerHTML = `<div style="color:var(--error);">${escapeHTML(data.error || 'Failed to load details')}</div>`;
+                    return;
+                }
+                activeDetailAd = data.ad;
+                activeDetailPlatforms = data.platforms;
+                renderAdDetailSummary();
+                switchDetailPlatform('facebook');
+            } catch (err) {
+                if (summaryEl) summaryEl.innerHTML = `<div style="color:var(--error);">${escapeHTML(err.message)}</div>`;
+            }
+        });
     }
     window.openAdDetail = openAdDetail;
 
@@ -1646,10 +1959,10 @@
 
         if (topActions) {
             topActions.innerHTML = `
-                <button type="button" class="btn secondary sm" onclick="toggleAdStatus(${ad.id}, '${ad.status}', true)">
+                <button type="button" class="btn secondary sm" onclick="toggleAdStatus(${ad.id}, '${ad.status}', true, this)">
                     ${isPaused ? '▶ Resume' : '⏸ Pause'}
                 </button>
-                <button type="button" class="btn secondary sm" style="color:var(--error);" onclick="deleteAd(${ad.id}, true)">
+                <button type="button" class="btn secondary sm" style="color:var(--error);" onclick="deleteAd(${ad.id}, true, this)">
                     Delete
                 </button>
             `;
@@ -1767,75 +2080,92 @@
     }
     window.selectExtendOption = selectExtendOption;
 
-    async function submitExtendAd() {
+    async function submitExtendAd(triggerBtn = null) {
         if (!extendState.id) return;
-        try {
-            const res = await apiFetch('/api/ads?action=extend', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    id: extendState.id,
-                    extra_days: extendState.days,
-                    extra_budget: extendState.budget,
-                    company_id: getActiveCompanyId()
-                })
-            });
-            const data = await res.json();
-            if (data.success) {
-                closeSmartModal('ad-extend-modal');
-                toast(`Extended ad by +${extendState.days} days!`, 'success');
-                await loadAds();
-                if (currentTab === 'detail') openAdDetail(extendState.id);
-            } else {
-                toast(data.error || 'Failed to extend ad', 'error');
+        await withButtonLoading(triggerBtn || 'btn-submit-extend-ad', 'Extending Ad...', async () => {
+            try {
+                const res = await apiFetch('/api/ads?action=extend', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        id: extendState.id,
+                        extra_days: extendState.days,
+                        extra_budget: extendState.budget,
+                        company_id: getActiveCompanyId()
+                    })
+                });
+                const data = await res.json();
+                if (data.success) {
+                    closeSmartModal('ad-extend-modal');
+                    toast(`Extended ad by +${extendState.days} days!`, 'success');
+                    await loadAds();
+                    if (currentTab === 'detail') openAdDetail(extendState.id);
+                } else {
+                    toast(data.error || 'Failed to extend ad', 'error');
+                }
+            } catch (err) {
+                toast('Error extending ad: ' + err.message, 'error');
             }
-        } catch (err) {
-            toast('Error extending ad: ' + err.message, 'error');
-        }
+        });
     }
     window.submitExtendAd = submitExtendAd;
 
-    async function toggleAdStatus(id, currentStatus, refreshDetail = false) {
+    async function toggleAdStatus(id, currentStatus, refreshDetail = false, triggerBtn = null) {
         const newStatus = currentStatus === 'ACTIVE' ? 'PAUSED' : 'ACTIVE';
-        try {
-            const res = await apiFetch('/api/ads?action=toggle', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ id, status: newStatus, company_id: getActiveCompanyId() })
-            });
-            const data = await res.json();
-            if (data.success) {
-                toast(`Campaign ${newStatus === 'ACTIVE' ? 'resumed' : 'paused'}!`, 'success');
-                await loadAds();
-                if (refreshDetail) openAdDetail(id);
-            } else {
-                toast(data.error || 'Failed to update status', 'error');
+        await withButtonLoading(triggerBtn, newStatus === 'ACTIVE' ? 'Resuming...' : 'Pausing...', async () => {
+            try {
+                const res = await apiFetch('/api/ads?action=toggle', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ id, status: newStatus, company_id: getActiveCompanyId() })
+                });
+                const data = await res.json();
+                if (data.success) {
+                    toast(`Campaign ${newStatus === 'ACTIVE' ? 'resumed' : 'paused'}!`, 'success');
+                    await loadAds();
+                    if (refreshDetail) openAdDetail(id);
+                } else {
+                    toast(data.error || 'Failed to update status', 'error');
+                }
+            } catch (err) {
+                toast('Error updating status: ' + err.message, 'error');
             }
-        } catch (err) {
-            toast('Error updating status: ' + err.message, 'error');
-        }
+        });
     }
     window.toggleAdStatus = toggleAdStatus;
 
-    async function deleteAd(id, returnToDash = false) {
-        if (!confirm('Are you sure you want to delete this Smart Ad campaign?')) return;
-        try {
-            const res = await apiFetch('/api/ads?action=delete', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ id, company_id: getActiveCompanyId() })
-            });
-            const data = await res.json();
-            if (data.success) {
-                toast('Ad campaign deleted.', 'info');
-                if (returnToDash) switchAdTab('dashboard');
-                await loadAds();
-            } else {
-                toast(data.error || 'Failed to delete ad', 'error');
+    function deleteAd(id, returnToDash = false, triggerBtn = null) {
+        const ad = adsList.find(a => a.id === id) || activeDetailAd;
+        const adName = ad?.name ? `"${ad.name}"` : 'this Smart Ad campaign';
+        showSmartConfirm({
+            title: 'Delete Smart Ad Campaign?',
+            message: `Are you sure you want to permanently delete ${adName}? This action cannot be undone.`,
+            icon: '🗑️',
+            confirmText: 'Delete Campaign',
+            confirmClass: 'btn danger',
+            loadingText: 'Deleting Campaign...',
+            onConfirm: async () => {
+                await withButtonLoading(triggerBtn, 'Deleting...', async () => {
+                    try {
+                        const res = await apiFetch('/api/ads?action=delete', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ id, company_id: getActiveCompanyId() })
+                        });
+                        const data = await res.json();
+                        if (data.success) {
+                            toast('Ad campaign deleted.', 'info');
+                            if (returnToDash) switchAdTab('dashboard');
+                            await loadAds();
+                        } else {
+                            toast(data.error || 'Failed to delete ad', 'error');
+                        }
+                    } catch (err) {
+                        toast('Error deleting ad: ' + err.message, 'error');
+                    }
+                });
             }
-        } catch (err) {
-            toast('Error deleting ad: ' + err.message, 'error');
-        }
+        });
     }
     window.deleteAd = deleteAd;
 
@@ -1855,16 +2185,8 @@
     }
     window.openShareIntegrationLinkModal = openShareIntegrationLinkModal;
 
-    function copyShareIntegrationLink() {
-        const input = document.getElementById('ad-share-link-input');
-        if (!input) return;
-        navigator.clipboard?.writeText(input.value).then(() => {
-            toast('Integration link copied!', 'success');
-        }).catch(() => {
-            input.select();
-            document.execCommand('copy');
-            toast('Integration link copied!', 'success');
-        });
+    function copyShareIntegrationLink(triggerBtn = null) {
+        copyInputWithFeedback('ad-share-link-input', triggerBtn, 'btn-copy-share-link', 'Integration link copied!');
     }
     window.copyShareIntegrationLink = copyShareIntegrationLink;
 
@@ -1872,6 +2194,7 @@
     if (typeof document !== 'undefined') {
         document.addEventListener('keydown', (e) => {
             if (e.key === 'Escape') {
+                smartConfirmCallback = null;
                 document.querySelectorAll('.smart-modal-overlay:not(.hidden)').forEach(m => {
                     m.classList.add('hidden');
                     m.style.display = 'none';

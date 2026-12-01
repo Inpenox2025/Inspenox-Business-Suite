@@ -101,30 +101,49 @@ async function resolveMetaAppConfig(sql, company, env, activeToken) {
     let appId = (company && (company.meta_app_id || company.whatsapp_app_id)) ||
         env.META_APP_ID || env.FACEBOOK_APP_ID || env.WHATSAPP_APP_ID || '';
     let appSecret = env.META_APP_SECRET || env.FACEBOOK_APP_SECRET || '';
+    let loginConfigId = env.META_LOGIN_CONFIG_ID || '';
 
-    appId = /^\d+$/.test(String(appId).trim()) ? String(appId).trim() : null;
+    appId = /^\d{6,30}$/.test(String(appId).trim()) ? String(appId).trim() : null;
 
-    if (!appId || !appSecret) {
+    if (!appId || !appSecret || !loginConfigId) {
         try {
             const rows = await sql`SELECT value FROM platform_settings WHERE key = 'meta_oauth_config' LIMIT 1`;
             if (rows.length > 0 && rows[0].value) {
                 const cfg = typeof rows[0].value === 'string' ? JSON.parse(rows[0].value) : rows[0].value;
-                if (!appId && cfg.meta_app_id && /^\d+$/.test(String(cfg.meta_app_id).trim())) {
+                if (!appId && cfg.meta_app_id && /^\d{6,30}$/.test(String(cfg.meta_app_id).trim())) {
                     appId = String(cfg.meta_app_id).trim();
                 }
                 if (!appSecret && cfg.meta_app_secret) {
                     appSecret = String(cfg.meta_app_secret).trim();
                 }
+                if (!loginConfigId && cfg.meta_login_config_id) {
+                    loginConfigId = String(cfg.meta_login_config_id).trim();
+                }
             }
         } catch (e) {}
     }
 
-    // Auto-discover App ID directly from active WABA / Meta token via Graph API /app
-    if (!appId && activeToken) {
+    // Check if any company on this multi-tenant platform already saved the platform Meta App ID
+    if (!appId) {
         try {
-            const appRes = await fetch(`https://graph.facebook.com/v20.0/app?fields=id,name&access_token=${encodeURIComponent(activeToken)}`);
+            const sharedRows = await sql`
+                SELECT meta_app_id FROM companies
+                WHERE meta_app_id IS NOT NULL AND meta_app_id ~ '^[0-9]{6,30}$'
+                ORDER BY id ASC LIMIT 1
+            `;
+            if (sharedRows.length > 0 && sharedRows[0].meta_app_id) {
+                appId = String(sharedRows[0].meta_app_id).trim();
+            }
+        } catch (e) {}
+    }
+
+    // Final fallback: auto-discover App ID from company's own Meta token or platform token via Graph API /app
+    const lookupToken = activeToken || env.WHATSAPP_ACCESS_TOKEN || null;
+    if (!appId && lookupToken) {
+        try {
+            const appRes = await fetch(`https://graph.facebook.com/v20.0/app?fields=id,name&access_token=${encodeURIComponent(lookupToken)}`);
             const appJson = await appRes.json();
-            if (appJson && appJson.id && /^\d+$/.test(String(appJson.id).trim())) {
+            if (appJson && appJson.id && /^\d{6,30}$/.test(String(appJson.id).trim())) {
                 appId = String(appJson.id).trim();
             }
         } catch (e) {}
@@ -132,7 +151,8 @@ async function resolveMetaAppConfig(sql, company, env, activeToken) {
 
     return {
         metaAppId: appId,
-        metaAppSecret: appSecret || null
+        metaAppSecret: appSecret || null,
+        metaLoginConfigId: loginConfigId || null
     };
 }
 
@@ -172,14 +192,17 @@ async function discoverMetaGraphAssets(token) {
             result.ad_accounts = adAccData.data.map(acc => {
                 const hasFunding = !!(acc.funding_source_details && Object.keys(acc.funding_source_details).length > 0);
                 const isActive = (acc.account_status === 1);
-                if (hasFunding || isActive) result.has_payment_method = true;
+                if (hasFunding) result.has_payment_method = true;
                 return {
                     id: acc.id,
                     name: acc.name || `Ad Account (${acc.id})`,
                     currency: acc.currency || 'INR',
                     account_status: acc.account_status,
+                    has_funding: hasFunding,
+                    funding_display: acc.funding_source_details?.display_string || (hasFunding ? 'Payment Method Linked' : null),
                     has_payment_method: hasFunding || isActive,
-                    amount_spent: acc.amount_spent ? (acc.amount_spent / 100) : 0
+                    balance: acc.balance ? (Number(acc.balance) / 100) : 0,
+                    amount_spent: acc.amount_spent ? (Number(acc.amount_spent) / 100) : 0
                 };
             });
         } else if (adAccData && adAccData.error && !result.error) {
@@ -330,6 +353,19 @@ async function discoverWabaNumbers({ isMaster, company, env, wabaId, wabaToken, 
     return { wabaNumbers, wabaActive, wabaBusinessName };
 }
 
+function normalizeAdAccountId(rawId) {
+    const clean = String(rawId || '').trim();
+    if (!clean || clean === 'act_default') return '';
+    return clean.startsWith('act_') ? clean : `act_${clean}`;
+}
+
+function buildMetaBillingUrl(adAccountId) {
+    const norm = normalizeAdAccountId(adAccountId).replace(/^act_/, '');
+    return norm
+        ? `https://business.facebook.com/billing_hub/payment_settings?asset_id=${encodeURIComponent(norm)}`
+        : 'https://business.facebook.com/latest/billing_hub/';
+}
+
 module.exports = async (req, res) => {
     const env = req.env || process.env || {};
     const sql = getDb(env);
@@ -375,7 +411,7 @@ module.exports = async (req, res) => {
     const fbUserToken = (company && company.meta_user_access_token) ? company.meta_user_access_token : null;
     const activeToken = fbUserToken || wabaToken || null;
 
-    const { metaAppId, metaAppSecret } = await resolveMetaAppConfig(sql, company, env, activeToken);
+    const { metaAppId, metaAppSecret, metaLoginConfigId } = await resolveMetaAppConfig(sql, company, env, activeToken);
 
     const action = query.action || body.action || (req.method === 'POST' ? 'create' : 'list');
 
@@ -440,6 +476,11 @@ module.exports = async (req, res) => {
             const matchedWaba = wabaNumbers.find(w => formatIndiaPhone(w.display_phone_number) === formatIndiaPhone(linkedWhatsappPhone || suggestedWabaPhone)) || primaryWaba;
             const isConnected = Boolean(hasSavedPage);
 
+            const resolvedAdAccId = normalizeAdAccountId((company && company.meta_ad_account_id) || (adAccounts[0] ? adAccounts[0].id : null));
+            const selectedAdAccObj = adAccounts.find(a => normalizeAdAccountId(a.id) === resolvedAdAccId) || adAccounts[0] || null;
+            const adAccHasPayment = Boolean(selectedAdAccObj ? (selectedAdAccObj.has_funding || selectedAdAccObj.has_payment_method) : hasPaymentMethod);
+            const metaBillingUrl = buildMetaBillingUrl(resolvedAdAccId);
+
             return res.status(200).json({
                 success: true,
                 waba_active: wabaActive,
@@ -447,12 +488,13 @@ module.exports = async (req, res) => {
                 waba_business_name: wabaBusinessName || (primaryWaba ? primaryWaba.verified_name : null),
                 auto_linked_from_waba: false,
                 meta_app_id: metaAppId,
-                meta_login_config_id: env.META_LOGIN_CONFIG_ID || null,
+                meta_login_config_id: metaLoginConfigId || env.META_LOGIN_CONFIG_ID || null,
                 has_meta_oauth: Boolean(metaAppId),
                 has_app_secret: Boolean(metaAppSecret),
                 fb_oauth_mode: metaAppSecret ? 'code' : 'token',
                 has_meta_token: Boolean(activeToken),
-                has_payment_method: hasPaymentMethod || true,
+                has_payment_method: adAccHasPayment,
+                meta_billing_url: metaBillingUrl,
                 meta_error: metaError,
                 integration: {
                     is_connected: isConnected,
@@ -463,8 +505,13 @@ module.exports = async (req, res) => {
                     page_name: primaryPage ? primaryPage.name : null,
                     instagram_actor_id: (company && company.meta_instagram_actor_id) || (primaryPage && primaryPage.instagram_actor_id) || null,
                     instagram_username: (company && company.meta_instagram_username) || (primaryPage && primaryPage.instagram_username) || null,
-                    ad_account_id: (company && company.meta_ad_account_id) || (adAccounts[0] ? adAccounts[0].id : null),
-                    ad_account_name: adAccounts[0] ? adAccounts[0].name : null,
+                    ad_account_id: resolvedAdAccId || null,
+                    ad_account_name: selectedAdAccObj ? selectedAdAccObj.name : (resolvedAdAccId ? `Ad Account (${resolvedAdAccId})` : null),
+                    ad_account_currency: selectedAdAccObj ? (selectedAdAccObj.currency || 'INR') : 'INR',
+                    ad_account_has_payment: adAccHasPayment,
+                    ad_account_funding_display: selectedAdAccObj ? (selectedAdAccObj.funding_display || null) : null,
+                    ad_account_balance: selectedAdAccObj ? Number(selectedAdAccObj.balance || 0) : 0,
+                    meta_billing_url: metaBillingUrl,
                     whatsapp_phone: linkedWhatsappPhone,
                     suggested_waba_phone: suggestedWabaPhone,
                     whatsapp_phone_number_id: matchedWaba ? matchedWaba.phone_number_id : (wabaPhoneId || null),
@@ -705,6 +752,30 @@ module.exports = async (req, res) => {
     }
 
     // =========================================================================
+    // 4C. POST SWITCH-AD-ACCOUNT: Select Meta Ad Account for Direct Meta Billing
+    // =========================================================================
+    if (req.method === 'POST' && action === 'switch-ad-account') {
+        try {
+            const cleanAdAcc = normalizeAdAccountId(body.ad_account_id);
+            if (!cleanAdAcc) {
+                return res.status(400).json({ error: 'Valid Meta Ad Account ID (e.g. act_123456) is required.' });
+            }
+            await sql`
+                UPDATE companies
+                SET meta_ad_account_id = ${cleanAdAcc}
+                WHERE id = ${companyId}
+            `;
+            return res.status(200).json({
+                success: true,
+                ad_account_id: cleanAdAcc,
+                meta_billing_url: buildMetaBillingUrl(cleanAdAcc)
+            });
+        } catch (err) {
+            return res.status(500).json({ error: err.message });
+        }
+    }
+
+    // =========================================================================
     // 5. GET LIST: Ads Dashboard & Conversion Performance
     // =========================================================================
     if (req.method === 'GET' && action === 'list') {
@@ -919,9 +990,16 @@ module.exports = async (req, res) => {
                 ? String(name).trim()
                 : `WhatsApp (${new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })})`;
 
-            const cleanPhone = formatIndiaPhone(whatsapp_phone_number || company?.meta_linked_whatsapp_phone || company?.phone || '917981656294');
-            const cleanPhoneId = whatsapp_phone_number_id || wabaPhoneId || '1154537094401525';
-            const cleanAdAcc = (ad_account_id || company?.meta_ad_account_id || 'act_default').replace(/^act_/, 'act_');
+            const rawWaPhone = whatsapp_phone_number || company?.meta_linked_whatsapp_phone || company?.phone || (isMaster ? '917981656294' : '');
+            const cleanPhone = rawWaPhone ? formatIndiaPhone(rawWaPhone) : '';
+            if (destination_type === 'WHATSAPP' && !cleanPhone) {
+                return res.status(400).json({
+                    error: 'Please connect your Business WhatsApp number to launch Click-to-WhatsApp ads (go to Integrations → Connect WhatsApp).',
+                    needs_whatsapp_link: true
+                });
+            }
+            const cleanPhoneId = whatsapp_phone_number_id || wabaPhoneId || (isMaster ? '1154537094401525' : '');
+            const cleanAdAcc = normalizeAdAccountId(ad_account_id || company?.meta_ad_account_id) || 'act_default';
             const cleanPageId = page_id || company?.meta_page_id || 'page_default';
             const resolvedPageName = page_name || company?.meta_page_name || (company ? company.name : 'Business Page');
 
@@ -1122,12 +1200,15 @@ module.exports = async (req, res) => {
                 RETURNING *
             `;
 
+            const metaPaymentRequired = Boolean(metaApiError && /payment|funding|billing|card|balance|credit|1359|2446/i.test(String(metaApiError)));
             return res.status(200).json({
                 success: true,
                 ad: inserted[0],
                 meta_live_published: metaLiveCreated,
                 meta_ad_id: metaAdId,
-                meta_error: metaApiError
+                meta_error: metaApiError,
+                meta_payment_required: metaPaymentRequired,
+                meta_billing_url: buildMetaBillingUrl(cleanAdAcc)
             });
         } catch (err) {
             console.error('Error creating ad:', err);
